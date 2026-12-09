@@ -1,31 +1,32 @@
-const { app, BrowserWindow, Menu, ipcMain, nativeImage, screen } = require('electron');
+const { app, BrowserWindow, Menu, desktopCapturer, ipcMain, nativeImage, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const ico = require('./ico');
 
-const WIDTH = 480; // starting width; the window can be resized from there
+// The eyedropper's see-through overlay would otherwise count as covering the window,
+// and Windows stops painting it, freezing the live color preview
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
+const WIDTH = 480;
 const MIN_HEIGHT = 320;
-// Everything (text, checkboxes, spacing) scales together, between these limits
+// Page zoom range
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 1.8;
-// Text size (Ctrl/Cmd + = / - / scroll) changes only the text, never the window or anything else
-const TEXT_STEP = 1.1; // one press
-const TEXT_MIN = 0.85; // smallest text: 85% of normal
-const TEXT_MAX = 1.6; // biggest text: 160% of normal (the title grows much less, see src/app.js)
+// Text size range (text only)
+const TEXT_STEP = 1.1;
+const TEXT_MIN = 0.85;
+const TEXT_MAX = 1.6;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const isMac = process.platform === 'darwin';
 
-// Outer background + title-bar symbol color for each theme (matches src/styles.css)
-const THEMES = {
-  blush: { bg: '#F7DCD6', symbol: '#3E2B2B' },
-  winter: { bg: '#DCE8F6', symbol: '#25364F' },
-};
+const DEFAULT_BG = '#F7DCD6';
+const isColor = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 
-// ---------- Storage: one small JSON file in the app's user-data folder ----------
+// ---------- Storage ----------
 
 const dataFile = () => path.join(app.getPath('userData'), 'todos.json');
 
-// The app used to be called "Little List", and Electron names the data folder after the app.
-// On the first run under the new name, copy the old list over (the old file stays as a backup).
+// Copy tasks over from the old "Little List" data folder on first run
 function bringOverOldList() {
   const file = dataFile();
   const usingDefaultFolder = path.dirname(file) === path.join(app.getPath('appData'), app.getName());
@@ -45,19 +46,25 @@ function readData() {
   try {
     return sanitize(JSON.parse(fs.readFileSync(dataFile(), 'utf8')));
   } catch {
-    return null; // first run, or unreadable file: the window starts with the sample list
+    return null;
   }
 }
 
 function sanitize(data) {
   if (!data || typeof data !== 'object') return null;
-  const theme = Object.hasOwn(THEMES, data.theme) ? data.theme : 'blush';
+  const theme = typeof data.theme === 'string' && /^[a-z0-9-]{1,32}$/.test(data.theme) ? data.theme : 'blush';
   const tasks = Array.isArray(data.tasks)
     ? data.tasks
         .filter((t) => t && typeof t.id === 'string' && typeof t.text === 'string')
         .map((t) => ({ id: t.id.slice(0, 64), text: t.text.slice(0, 500), done: t.done === true }))
     : [];
-  return { theme, tasks, float: data.float === true };
+  const KEYS = ['outer', 'card', 'ink', 'fill', 'done-box'];
+  const custom =
+    data.custom && typeof data.custom === 'object' && KEYS.every((k) => isColor(data.custom[k]))
+      ? Object.fromEntries(KEYS.map((k) => [k, data.custom[k]]))
+      : undefined;
+  const dark = typeof data.dark === 'boolean' ? data.dark : null;
+  return { theme, custom, dark, tasks, float: data.float === true };
 }
 
 function writeData(data) {
@@ -67,29 +74,37 @@ function writeData(data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(clean, null, 2));
-  fs.renameSync(tmp, file); // atomic swap so a crash mid-write never corrupts the list
+  fs.renameSync(tmp, file);
 }
 
-// ---------- App icon: follows the theme ----------
+// ---------- Icon ----------
 
-const icons = {};
-function themeIcon(theme) {
-  icons[theme] ??= nativeImage.createFromPath(path.join(__dirname, 'assets', `icon-${theme}.png`));
-  return icons[theme];
+// Drawn by the page from the theme colors (src/icon.js); the latest is kept for the next launch
+const ICO_SIZES = new Set([16, 20, 24, 32, 40, 48, 64, 96, 128, 256]);
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const savedIcon = () => path.join(app.getPath('userData'), isMac ? 'app-icon.png' : 'app-icon.ico');
+
+function startIcon() {
+  if (fs.existsSync(savedIcon())) return savedIcon();
+  return path.join(__dirname, 'assets', isMac ? 'icon.png' : 'icon.ico');
 }
 
-function applyIcon(w, theme) {
-  const icon = themeIcon(theme);
+function pngFrom(dataURL) {
+  const prefix = 'data:image/png;base64,';
+  if (typeof dataURL !== 'string' || !dataURL.startsWith(prefix)) return null;
+  const png = Buffer.from(dataURL.slice(prefix.length), 'base64');
+  return png.subarray(0, 8).equals(PNG_SIGNATURE) ? png : null;
+}
+
+function applyIcon(w, file) {
+  const icon = nativeImage.createFromPath(file);
   if (icon.isEmpty()) return;
   if (isMac) app.dock?.setIcon(icon);
   else w.setIcon(icon);
 }
 
-// ---------- Window size: remembered between launches ----------
-// Until you resize the window yourself, it grows and shrinks to fit the list ("fit" mode).
-// Once you resize, maximize or go full screen, it keeps the size you chose.
-// Ctrl+= / Ctrl+- (or Ctrl+scroll) make the text bigger or smaller on top of that.
-// Ctrl+0 (Cmd+0 on Mac) goes back to normal text size, fitted to the list.
+// ---------- Window state ----------
+// Fits the list until the user resizes; Ctrl/Cmd+0 goes back to fitting.
 
 const stateFile = () => path.join(app.getPath('userData'), 'window.json');
 
@@ -100,6 +115,7 @@ function readWindowState() {
     return {
       sized: s.sized === true,
       textScale: Number.isFinite(s.textScale) ? clamp(s.textScale, TEXT_MIN, TEXT_MAX) : 1,
+      bg: isColor(s.bg) ? s.bg : undefined,
       x: num(s.x),
       y: num(s.y),
       width: num(s.width),
@@ -121,7 +137,6 @@ function writeWindowState(state) {
   }
 }
 
-// Only reuse a saved position if it's still on one of the connected screens
 function onSomeScreen(b) {
   if (b.x === undefined || b.y === undefined) return false;
   return screen.getAllDisplays().some(({ workArea: a }) =>
@@ -137,7 +152,6 @@ let windowState = { sized: false, textScale: 1 };
 
 function createWindow() {
   const saved = readData();
-  const theme = THEMES[saved?.theme] ? saved.theme : 'blush';
   windowState = readWindowState();
   const restore = windowState.sized && windowState.width && windowState.height;
   const position = onSomeScreen(windowState) ? { x: windowState.x, y: windowState.y } : {};
@@ -152,11 +166,10 @@ function createWindow() {
     resizable: true,
     maximizable: true,
     fullscreenable: true,
-    icon: themeIcon(theme),
+    icon: startIcon(),
     show: false,
     title: 'Slash Todo',
-    backgroundColor: THEMES[theme].bg,
-    // No system title bar: minimize / maximize / close live inside the card (see src/index.html)
+    backgroundColor: windowState.bg ?? DEFAULT_BG,
     frame: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -166,17 +179,15 @@ function createWindow() {
     },
   });
 
-  // The page is local-only: never navigate away or open new windows
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
-  // "Float": stay above other windows, if that was switched on last time
   if (saved?.float) win.setAlwaysOnTop(true, 'floating');
 
-  applyIcon(win, theme);
+  applyIcon(win, startIcon());
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
 
-  // Show once the page has sized the window to fit its content (fallback after 1.5s)
+  // Show once the page has fitted the window
   const w = win;
   const reveal = () => {
     if (w.isDestroyed() || w.isVisible()) return;
@@ -188,16 +199,14 @@ function createWindow() {
   w.webContents.once('ipc-message', (_e, channel) => channel === 'window:fit' && setTimeout(reveal, 30));
   w.webContents.on('did-finish-load', () => {
     sendSized(w);
-    scaleToWindow(w, true); // the page starts without knowing the zoom, so always tell it
+    scaleToWindow(w, true);
     sendTextScale(w);
   });
-  w.webContents.setVisualZoomLevelLimits(1, 1); // no pinch-zoom; text size goes through changeTextSize
+  w.webContents.setVisualZoomLevelLimits(1, 1);
 
-  // Dragging an edge or corner means "I'll pick the size": stop fitting the list
   w.on('will-resize', () => setSized(w, true));
   w.on('maximize', () => setSized(w, true));
   w.on('enter-full-screen', () => setSized(w, true));
-  // Tell the page, so the maximize button can switch to "restore"
   const sendMaximized = () => !w.isDestroyed() && w.webContents.send('window:maximized', w.isMaximized() || w.isFullScreen());
   for (const event of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) w.on(event, sendMaximized);
   w.webContents.on('did-finish-load', sendMaximized);
@@ -205,12 +214,12 @@ function createWindow() {
     scaleToWindow(w);
     rememberSoon(w);
   });
-  // Tell the page how far the window just moved, so the card can wobble a little (src/app.js)
+  // For the jiggle
   let last = w.getBounds();
   w.on('move', () => {
     rememberSoon(w);
     const now = w.getBounds();
-    // At 125%/150% display scaling Windows reports the size ±1px while moving; that still counts as a move
+    // Windows reports ±1px size changes while moving
     const sameSize = Math.abs(now.width - last.width) <= 2 && Math.abs(now.height - last.height) <= 2;
     if (sameSize && !w.isMaximized() && !w.isFullScreen()) {
       w.webContents.send('window:moved', { dx: now.x - last.x, dy: now.y - last.y });
@@ -219,8 +228,7 @@ function createWindow() {
   });
   w.on('resize', () => (last = w.getBounds()));
 
-  // Mac: the page only hears about the new position after a drag ends, so while the window is being
-  // dragged, read its position every frame here and pass it along (for the jiggle).
+  // Mac only reports the position after a drag ends, so poll it during the drag
   if (isMac) {
     let timer = null;
     let prev = null;
@@ -248,15 +256,23 @@ function createWindow() {
     w.on('will-move', track);
     w.on('move', track);
   }
+  // Colors panel: keep the eyedropper above the app, follow the app, close with it
+  w.on('focus', () => {
+    if (colors?.owner === w) for (const { win: o } of colors.overlays) if (alive(o)) o.moveTop();
+  });
+  w.on('blur', () => colors?.owner === w && checkFocus());
+  w.on('move', () => colors?.owner === w && followOwner());
+  w.on('resize', () => colors?.owner === w && followOwner());
+  w.on('minimize', () => colors?.owner === w && closeColors());
+  w.on('closed', () => colors?.owner === w && closeColors());
   w.on('leave-full-screen', () => rememberSoon(w));
   w.on('unmaximize', () => rememberSoon(w));
   w.on('close', () => remember(w));
 
-  // Ctrl/Cmd + = or - : text size.  Ctrl/Cmd + 0 : normal text size, window fitted to the list
   w.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return;
     if (!isMac && input.key.toLowerCase() === 'w') {
-      e.preventDefault(); // Ctrl+W closes, like Cmd+W on Mac
+      e.preventDefault();
       w.close();
     } else if (input.key === '0') {
       e.preventDefault();
@@ -283,8 +299,6 @@ function setSized(w, sized) {
   sendSized(w);
 }
 
-// How much the window's own size scales things: a narrower window than usual shrinks everything,
-// a bigger one grows it. While the window fits the list, only the text size setting counts.
 function windowScale(w) {
   if (!windowState.sized) return 1;
   const [width, height] = w.getContentSize();
@@ -303,9 +317,8 @@ function scaleToWindow(w, always = false) {
 
 function changeTextSize(w, factor) {
   const next = clamp(windowState.textScale * factor, TEXT_MIN, TEXT_MAX);
-  if (Math.abs(next - windowState.textScale) < 0.001) return; // already at the limit
+  if (Math.abs(next - windowState.textScale) < 0.001) return;
   windowState.textScale = next;
-  // Keep the window exactly as it is: stop fitting it to the list (the list scrolls if it needs to)
   setSized(w, true);
   sendTextScale(w);
   rememberSoon(w);
@@ -319,8 +332,7 @@ function remember(w) {
   if (w.isDestroyed()) return;
   const fullscreen = w.isFullScreen();
   const maximized = w.isMaximized();
-  const state = { sized: windowState.sized, textScale: windowState.textScale, maximized, fullscreen };
-  // Save the normal (not maximized / full screen) size and position, so un-maximizing returns to it
+  const state = { sized: windowState.sized, textScale: windowState.textScale, bg: windowState.bg, maximized, fullscreen };
   const normal = w.getNormalBounds();
   const [frameW, frameH] = w.getSize();
   const [contentW, contentH] = w.getContentSize();
@@ -356,7 +368,7 @@ function fitToList(w) {
 ipcMain.handle('store:load', () => readData());
 ipcMain.handle('store:save', (_e, data) => writeData(data));
 
-// Used while the window is closing: blocks until the file is written, so nothing is lost
+// Sync save on close
 ipcMain.on('store:save-now', (e, data) => {
   try {
     writeData(data);
@@ -372,12 +384,10 @@ ipcMain.on('window:float', (e, on) => {
   if (w) w.setAlwaysOnTop(on === true, 'floating');
 });
 
-// The renderer reports how tall its content is; grow or shrink the window to match
 ipcMain.on('window:fit', (e, height) => {
   const w = BrowserWindow.fromWebContents(e.sender);
   if (!w || !Number.isFinite(height) || windowState.sized) return;
   const area = screen.getDisplayMatching(w.getBounds()).workArea;
-  // The page measures in its own (zoomed) pixels; the window needs real ones
   const zoom = w.webContents.getZoomFactor();
   const width = Math.round(WIDTH * zoom);
   const target = Math.max(Math.round(MIN_HEIGHT * zoom), Math.min(Math.ceil(height * zoom), area.height - 40));
@@ -385,21 +395,39 @@ ipcMain.on('window:fit', (e, height) => {
   if (currentW !== width || currentH !== target) w.setContentSize(width, target);
 });
 
-// Ctrl+scroll in the page: +1 bigger text, -1 smaller
 ipcMain.on('window:text-size', (e, direction) => {
   const w = BrowserWindow.fromWebContents(e.sender);
   if (w && (direction === 1 || direction === -1)) changeTextSize(w, direction > 0 ? TEXT_STEP : 1 / TEXT_STEP);
 });
 
-ipcMain.on('window:theme', (e, theme) => {
+ipcMain.on('window:appearance', (e, images) => {
   const w = BrowserWindow.fromWebContents(e.sender);
-  const t = THEMES[theme];
-  if (!w || !t) return;
-  w.setBackgroundColor(t.bg);
-  applyIcon(w, theme);
+  if (!w || !images) return;
+  if (isColor(images.bg)) {
+    w.setBackgroundColor(images.bg);
+    windowState.bg = images.bg;
+    rememberSoon(w);
+  }
+  let data = null;
+  if (isMac) {
+    data = pngFrom(images.big);
+  } else if (Array.isArray(images.ico)) {
+    const pngs = images.ico
+      .filter((i) => ICO_SIZES.has(i?.size))
+      .map((i) => ({ size: i.size, png: pngFrom(i.png) }))
+      .filter((i) => i.png);
+    if (pngs.length) data = ico(pngs);
+  }
+  if (!data) return;
+  try {
+    fs.mkdirSync(path.dirname(savedIcon()), { recursive: true });
+    fs.writeFileSync(savedIcon(), data);
+    applyIcon(w, savedIcon());
+  } catch (err) {
+    console.error('Could not update the icon', err);
+  }
 });
 
-// The window buttons in the card
 ipcMain.on('window:control', (e, action) => {
   const w = BrowserWindow.fromWebContents(e.sender);
   if (!w) return;
@@ -412,11 +440,254 @@ ipcMain.on('window:control', (e, action) => {
   }
 });
 
-// ---------- Menu: the same shortcuts on Mac and Windows ----------
-// Mac needs a menu bar (and its Edit menu makes copy/paste work while typing a task); Windows has none.
-// Neither has the developer items (Reload, Developer Tools) that Electron adds by default.
-// Shortcuts on both: Ctrl/Cmd+N new task, Ctrl/Cmd+W close, Ctrl/Cmd + = / - / 0 text size,
-// plus Cmd+Q / Cmd+M on Mac and Alt+F4 on Windows, as each system expects.
+// ---------- Colors panel + eyedropper ----------
+// The panel is its own small window beside the app. When the panel asks for the eyedropper, a
+// see-through window covers each display and samples a screenshot taken at that moment, so a click
+// anywhere picks a color. The panel and the app's palette button stay clickable.
+
+let colors = null; // { owner, panel, button, offset, overlays: [{ win, display }], eyedrop, openedAt }
+const colorsState = new WeakMap(); // last theme state each app window sent
+const PANEL_GAP = 10;
+
+const isRect = (r) => r && ['x', 'y', 'width', 'height'].every((k) => Number.isFinite(r[k]));
+const alive = (w) => w && !w.isDestroyed();
+
+// Beside the app (left if it fits, else right), bottoms lined up, kept on screen
+function placePanel() {
+  if (!colors || !alive(colors.panel) || !alive(colors.owner)) return;
+  const app = colors.owner.getBounds();
+  const { width, height } = colors.panel.getBounds();
+  const area = screen.getDisplayMatching(app).workArea;
+  let x = app.x - width - PANEL_GAP;
+  if (x < area.x) x = app.x + app.width + PANEL_GAP;
+  if (x + width > area.x + area.width) x = Math.max(area.x, app.x - width - PANEL_GAP);
+  let y = app.y + app.height - height;
+  y = Math.min(Math.max(y, area.y), area.y + area.height - height);
+  colors.offset = { x: Math.round(x) - app.x, y: Math.round(y) - app.y };
+  colors.panel.setPosition(Math.round(x), Math.round(y));
+  sendEyedropRects();
+}
+
+// Follow the app when it's dragged
+function followOwner() {
+  if (!colors || !alive(colors.panel) || !colors.offset) return;
+  const app = colors.owner.getBounds();
+  colors.panel.setPosition(app.x + colors.offset.x, app.y + colors.offset.y);
+  sendEyedropRects();
+}
+
+function sendEyedropRects() {
+  if (!colors || !alive(colors.owner)) return;
+  const rects = [];
+  if (alive(colors.panel)) rects.push(colors.panel.getBounds());
+  if (colors.button) {
+    const content = colors.owner.getContentBounds();
+    rects.push({ ...colors.button, x: content.x + colors.button.x, y: content.y + colors.button.y });
+  }
+  for (const { win: o, display } of colors.overlays) {
+    if (!alive(o)) continue;
+    o.webContents.send(
+      'eyedrop:rects',
+      rects.map((r) => ({ ...r, x: r.x - display.bounds.x, y: r.y - display.bounds.y })),
+    );
+  }
+}
+
+function openColors(owner, button) {
+  closeColors();
+  const session = {
+    owner,
+    panel: null,
+    button: isRect(button) ? button : null,
+    offset: null,
+    overlays: [],
+    eyedrop: null,
+    openedAt: Date.now(),
+  };
+  colors = session;
+  const panel = new BrowserWindow({
+    width: 360,
+    height: 440,
+    useContentSize: true,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    parent: owner,
+    alwaysOnTop: owner.isAlwaysOnTop(),
+    title: 'Colors',
+    webPreferences: {
+      preload: path.join(__dirname, 'colors-preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  session.panel = panel;
+  panel.webContents.on('will-navigate', (e) => e.preventDefault());
+  panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  panel.on('blur', checkFocus);
+  panel.on('closed', () => colors === session && closeColors());
+  panel.webContents.once('did-finish-load', () => {
+    if (colors !== session) return;
+    const s = colorsState.get(owner);
+    if (s) panel.webContents.send('colors:state', s);
+  });
+  panel.loadFile(path.join(__dirname, 'src', 'colors.html'));
+  owner.webContents.send('colors:open', true);
+}
+
+function closeColors() {
+  if (!colors) return;
+  const { owner, panel, overlays } = colors;
+  colors = null;
+  for (const { win: o } of overlays) if (alive(o)) o.destroy();
+  if (alive(panel)) panel.destroy();
+  if (alive(owner)) owner.webContents.send('colors:open', false);
+}
+
+// Clicking anywhere outside the app, the panel and the eyedropper (e.g. another app) closes it
+function checkFocus() {
+  const session = colors;
+  setTimeout(() => {
+    if (colors !== session || !session || Date.now() - session.openedAt < 800) return;
+    const focused = BrowserWindow.getFocusedWindow();
+    if (focused !== session.owner && focused !== session.panel) closeColors();
+  }, 0);
+}
+
+function stopEyedrop() {
+  if (!colors) return;
+  colors.eyedrop = null;
+  for (const { win: o } of colors.overlays) if (alive(o)) o.destroy();
+  colors.overlays = [];
+  if (alive(colors.panel)) colors.panel.webContents.send('colors:eyedrop', false);
+}
+
+async function startEyedrop(session) {
+  if (session.eyedrop) return;
+  const run = {};
+  session.eyedrop = run;
+  const displays = screen.getAllDisplays();
+  const width = Math.max(...displays.map((d) => Math.round(d.size.width * d.scaleFactor)));
+  const height = Math.max(...displays.map((d) => Math.round(d.size.height * d.scaleFactor)));
+  let sources = [];
+  try {
+    sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width, height } });
+  } catch (err) {
+    console.error('Could not capture the screen for the eyedropper', err);
+  }
+  if (colors !== session || session.eyedrop !== run) return;
+  for (const display of displays) {
+    const source = sources.find((src) => src.display_id === String(display.id)) ?? (displays.length === 1 ? sources[0] : null);
+    if (!source || source.thumbnail.isEmpty()) continue;
+    const o = new BrowserWindow({
+      ...display.bounds,
+      show: false,
+      frame: false,
+      transparent: true,
+      focusable: false,
+      skipTaskbar: true,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      hasShadow: false,
+      enableLargerThanScreen: true,
+      alwaysOnTop: true,
+      webPreferences: {
+        preload: path.join(__dirname, 'eyedrop-preload.js'),
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+      },
+    });
+    o.setAlwaysOnTop(true, 'screen-saver');
+    o.setBounds(display.bounds);
+    o.webContents.on('will-navigate', (e) => e.preventDefault());
+    o.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    session.overlays.push({ win: o, display });
+    const size = source.thumbnail.getSize();
+    o.webContents.once('did-finish-load', () => {
+      if (colors !== session || session.eyedrop !== run || !alive(o)) return;
+      o.webContents.send('eyedrop:shot', { bitmap: source.thumbnail.toBitmap(), width: size.width, height: size.height });
+      sendEyedropRects();
+      o.showInactive();
+    });
+    o.loadFile(path.join(__dirname, 'src', 'eyedrop.html'));
+  }
+}
+
+const fromOverlay = (e) => colors?.overlays.some((o) => o.win === BrowserWindow.fromWebContents(e.sender));
+const fromPanel = (e) => alive(colors?.panel) && colors.panel === BrowserWindow.fromWebContents(e.sender);
+
+// From the app
+ipcMain.on('colors:toggle', (e, button) => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (!w) return;
+  if (colors?.owner === w) closeColors();
+  else openColors(w, button);
+});
+ipcMain.on('colors:button', (e, button) => {
+  if (colors?.owner === BrowserWindow.fromWebContents(e.sender) && isRect(button)) {
+    colors.button = button;
+    sendEyedropRects();
+  }
+});
+ipcMain.on('colors:state', (e, s) => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (!w || !s || typeof s !== 'object') return;
+  colorsState.set(w, s);
+  if (colors?.owner === w && alive(colors.panel)) colors.panel.webContents.send('colors:state', s);
+});
+
+// From the panel
+ipcMain.on('colors:theme', (e, theme) => {
+  if (fromPanel(e) && typeof theme === 'string') colors.owner.webContents.send('colors:theme', theme);
+});
+ipcMain.on('colors:role', (e, edit) => {
+  if (fromPanel(e) && edit && typeof edit.key === 'string' && isColor(edit.hex)) colors.owner.webContents.send('colors:role', edit);
+});
+ipcMain.on('colors:size', (e, size) => {
+  if (!fromPanel(e) || !size) return;
+  const width = Math.min(800, Math.max(100, Math.round(size.width)));
+  const height = Math.min(1000, Math.max(100, Math.round(size.height)));
+  const first = !colors.offset;
+  colors.panel.setContentSize(width, height);
+  placePanel();
+  if (first) colors.panel.showInactive();
+});
+ipcMain.on('colors:close', (e) => fromPanel(e) && closeColors());
+ipcMain.on('colors:eyedrop', (e, on) => {
+  if (!fromPanel(e)) return;
+  if (on) startEyedrop(colors);
+  else stopEyedrop();
+});
+
+// From the eyedropper
+ipcMain.on('eyedrop:ignore', (e, on) => {
+  if (!fromOverlay(e)) return;
+  const o = BrowserWindow.fromWebContents(e.sender);
+  if (on) o.setIgnoreMouseEvents(true, { forward: true });
+  else o.setIgnoreMouseEvents(false);
+});
+ipcMain.on('eyedrop:hover', (e, hex) => {
+  if (fromOverlay(e) && alive(colors.panel) && (hex === null || isColor(hex))) colors.panel.webContents.send('colors:hover', hex);
+});
+ipcMain.on('eyedrop:pick', (e, hex) => {
+  if (!fromOverlay(e) || !isColor(hex)) return;
+  if (alive(colors.panel)) colors.panel.webContents.send('colors:pick', hex);
+  stopEyedrop();
+});
+ipcMain.on('eyedrop:cancel', (e) => fromOverlay(e) && stopEyedrop());
+
+// ---------- Menu (Mac only; Edit menu enables copy/paste) ----------
 function setUpMenu() {
   if (!isMac) {
     Menu.setApplicationMenu(null);
@@ -440,5 +711,4 @@ app.whenReady().then(() => {
   });
 });
 
-// Same on Mac and Windows: closing the window quits the app (it's a single-window app)
 app.on('window-all-closed', () => app.quit());

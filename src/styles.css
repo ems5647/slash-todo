@@ -1,5 +1,4 @@
-/* Colors sampled from the Figma design ("Little list · Blush" / "Little list · Winter").
-   Every theme shares one layout; only these tokens change. */
+/* Themes change only these tokens */
 :root,
 [data-theme="blush"] {
   --outer: #F7DCD6;
@@ -17,6 +16,8 @@
   --add-hover: #FBF2EC;
   --track: #F6DFD9;
   --fill: #B96168;
+  --card-edge: #FFFFFF;
+  --check: #FFFFFF;
   --shadow: 62 43 43;
 }
 
@@ -36,7 +37,53 @@
   --add-hover: #EDF4FB;
   --track: #DDE8F6;
   --fill: #5E79AA;
+  --card-edge: #FFFFFF;
+  --check: #FFFFFF;
   --shadow: 37 54 79;
+}
+
+/* Moss and bark */
+[data-theme="nature"] {
+  --outer: #DCE7D2;
+  --card: #FCFDF8;
+  --ink: #263526;
+  --muted: #576A54;
+  --row: #F0F5EA;
+  --row-hover: #E6EFDD;
+  --done-row: #F1EEE4;
+  --done-box: #8A6A3F;
+  --done-ink: #6D5A3C;
+  --box-border: #9AAE8D;
+  --accent: #3E6A39;
+  --add-border: #BED0B1;
+  --add-hover: #F0F5EA;
+  --track: #DAE6CF;
+  --fill: #6C985C;
+  --card-edge: #FFFFFF;
+  --check: #FFFFFF;
+  --shadow: 38 53 38;
+}
+
+/* Sun and sea */
+[data-theme="summer"] {
+  --outer: #FBEAC0;
+  --card: #FFFDF5;
+  --ink: #3F3320;
+  --muted: #7A6643;
+  --row: #FDF5DC;
+  --row-hover: #FBEDC8;
+  --done-row: #EAF2EF;
+  --done-box: #3D888D;
+  --done-ink: #3E6D6F;
+  --box-border: #CFB16D;
+  --accent: #A1631A;
+  --add-border: #E8D199;
+  --add-hover: #FDF5DC;
+  --track: #F6E2AD;
+  --fill: #DFA13A;
+  --card-edge: #FFFFFF;
+  --check: #FFFFFF;
+  --shadow: 63 51 32;
 }
 
 *,
@@ -64,8 +111,7 @@ body {
   user-select: none;
 }
 
-/* In the desktop app there's no system title bar: drag the window by the margin around
-   the card or by the //TODO: heading */
+/* Drag the window by the margin or the title */
 html[data-platform] body,
 html[data-platform] .title {
   -webkit-app-region: drag;
@@ -89,8 +135,7 @@ button {
 
 .card {
   -webkit-app-region: no-drag;
-  transform-origin: 50% 0; /* the jelly is held at the top, where you grab it (see Jiggle in app.js) */
-  /* Own GPU layer, so the jiggle only moves pixels instead of redrawing the card (that caused a freeze) */
+  transform-origin: 50% 0;
   will-change: transform;
   display: flex;
   flex-direction: column;
@@ -98,7 +143,7 @@ button {
   max-height: 100%;
   padding: 25px 26px;
   background: var(--card);
-  border: 1px solid #fff;
+  border: 1px solid var(--card-edge);
   border-radius: 23px;
   box-shadow:
     0 1px 2px rgb(var(--shadow) / 0.04),
@@ -106,9 +151,230 @@ button {
   transition: background-color 0.25s ease;
 }
 
+/* ---------- Colors panel (its own window: src/colors.html) ---------- */
+
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: 324px;
+  padding: 14px 14px 15px;
+  background: var(--card);
+  border: 1px solid var(--card-edge);
+  border-radius: 18px;
+  box-shadow:
+    0 2px 6px rgb(var(--shadow) / 0.08),
+    0 14px 34px rgb(var(--shadow) / 0.2);
+  color: var(--ink);
+}
+
+.picker[hidden] {
+  display: none;
+}
+
+.picker-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.picker-title:not(:first-child) {
+  margin-top: 5px;
+}
+
+.picker-hint {
+  margin-left: 4px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  opacity: 0.8;
+}
+
+/* Theme palettes, Office style: a name and a strip of its colors */
+.palettes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 6px 7px 7px;
+  border-radius: 10px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  transition: background-color 0.15s ease;
+}
+
+.palette[hidden] {
+  display: none;
+}
+
+.palette:hover {
+  background: var(--row-hover);
+}
+
+.palette[aria-checked="true"] {
+  background: var(--row);
+  box-shadow: inset 0 0 0 1.5px var(--fill);
+}
+
+.palette-strip {
+  display: flex;
+  width: 100%;
+  height: 14px;
+  overflow: hidden;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08);
+}
+
+.palette-strip span {
+  flex: 1;
+}
+
+/* Wheel + lightness on the left, the colors you can edit on the right */
+.editor {
+  display: flex;
+  gap: 12px;
+}
+
+.wheel-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 124px;
+  flex: none;
+}
+
+.wheel-wrap {
+  position: relative;
+  width: 124px;
+  height: 124px;
+}
+
+.wheel {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.wheel-dot {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25), 0 1px 3px rgb(0 0 0 / 0.3);
+  pointer-events: none;
+}
+
+.lightness {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 12px;
+  margin: 0;
+  border-radius: 6px;
+  background: var(--lightness-track, linear-gradient(90deg, #000, #fff));
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
+  cursor: pointer;
+}
+
+.lightness::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--lightness-thumb, #888);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25), 0 1px 3px rgb(0 0 0 / 0.3);
+}
+
+.roles {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+/* Each color is one rounded box: click to edit it, double-click to type a hex code */
+.role {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgb(0 0 0 / 0.1);
+  font: inherit;
+  font-size: 12.5px;
+  color: #fff;
+  transition: box-shadow 0.15s ease;
+}
+
+.role.light {
+  color: #2A2A2A;
+}
+
+.role[aria-checked="true"] {
+  box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--ink);
+}
+
+/* Eyedropper on: the color it picks into gets a dashed ring */
+.roles[data-picking] .role[aria-checked="true"] {
+  box-shadow: none;
+  outline: 2px dashed var(--ink);
+  outline-offset: 2px;
+}
+
+.role-hex {
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Typing a hex code: the name stays, the code becomes editable in place */
+.role-input {
+  width: 8ch;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: right;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  user-select: text;
+}
+
+.role-hex[hidden] {
+  display: none;
+}
+
+.role:has(.role-input) {
+  outline: 2px solid var(--fill);
+  outline-offset: 2px;
+}
+
 /* ---------- Heading + window buttons ---------- */
 
-/* These never shrink past a readable size (see "Legible at any size" in app.js) */
 .window-controls,
 .tasks,
 .add-row,
@@ -168,7 +434,6 @@ html[data-maximized] .window-controls .icon-restore {
   display: block;
 }
 
-/* In a plain browser tab the browser has its own buttons */
 html:not([data-platform]) .window-controls {
   display: none;
 }
@@ -185,8 +450,7 @@ html:not([data-platform]) .window-controls {
   color: var(--ink);
 }
 
-/* Once you resize the window yourself, the card fills it: the list grows and the
-   progress bar and footer sit at the bottom. Very wide windows keep the card centered. */
+/* User-sized window: card fills it */
 html[data-sized] .card {
   height: 100%;
   max-width: 760px;
@@ -205,7 +469,6 @@ html[data-sized] .list-scroll {
   gap: 7px;
   min-height: 0;
   overflow-y: auto;
-  /* Padding gives focus rings room; the matching negative margin keeps the layout unchanged */
   margin: -5px -8px -5px -6px;
   padding: 5px 8px 5px 6px;
 }
@@ -269,7 +532,6 @@ html[data-sized] .list-scroll {
   transition: background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-/* Rows that slide aside to open a gap for the dragged row */
 .tasks.reordering .task:not(.dragging) {
   transition: transform 0.18s ease, background-color 0.15s ease;
 }
@@ -300,13 +562,12 @@ body.is-dragging * {
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-/* Sized to fit inside the 1.5px border (17px of room), so the check sits dead center */
 .box svg {
   display: block;
   width: 14px;
   height: 14px;
   fill: none;
-  stroke: #fff;
+  stroke: var(--check);
   stroke-width: 2.9;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -435,8 +696,6 @@ body.is-dragging * {
   overflow: hidden;
 }
 
-/* Full-width bar slid left by the unfinished share; the track clips it.
-   Animating transform (not width) keeps it smooth and keeps the rounded end. */
 .progress-fill {
   height: 100%;
   width: 100%;
@@ -471,13 +730,14 @@ body.is-dragging * {
   place-items: center;
   width: 24px;
   height: 24px;
-  margin: -12px 0 0 -4.5px; /* keeps the 15px icon flush with the card's left edge */
+  margin: -12px 0 0 -4.5px;
   border-radius: 6px;
   color: var(--accent);
   transition: transform 0.15s ease;
 }
 
-.theme-switch:hover {
+.theme-switch:hover,
+.theme-switch[aria-expanded="true"] {
   transform: rotate(-12deg) scale(1.1);
 }
 
@@ -489,7 +749,7 @@ body.is-dragging * {
   stroke-linejoin: round;
 }
 
-/* Float (keep on top) pin: mirrors the theme switch on the right */
+/* Float (always on top) pin */
 .float-toggle {
   position: absolute;
   right: 0;
@@ -522,20 +782,50 @@ body.is-dragging * {
   color: var(--accent);
 }
 
-/* Pinned: filled and standing upright */
 .float-toggle[aria-pressed="true"] svg {
   fill: currentColor;
   transform: none;
 }
 
-/* Floating only exists in the desktop app */
 html:not([data-platform]) .float-toggle {
   display: none;
 }
 
-[data-theme="blush"] .icon-flower,
-[data-theme="winter"] .icon-snow {
-  display: none;
+.theme-switch .dot {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* Dark mode toggle, next to the theme button */
+.dark-toggle {
+  position: absolute;
+  left: 26px;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
+  border-radius: 6px;
+  color: var(--muted);
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.dark-toggle svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dark-toggle:hover,
+.dark-toggle[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.dark-toggle[aria-pressed="true"] svg {
+  fill: currentColor;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -544,4 +834,13 @@ html:not([data-platform]) .float-toggle {
   *::after {
     transition: none !important;
   }
+}
+
+.confetti {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 100;
 }

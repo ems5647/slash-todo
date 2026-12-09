@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" data-theme="blush">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:">
+  <title>Colors</title>
+  <link rel="stylesheet" href="../node_modules/@fontsource/averia-serif-libre/700.css">
+  <link rel="stylesheet" href="../node_modules/@fontsource/averia-serif-libre/400.css">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="colors.css">
+</head>
+<body>
+  <div class="picker" id="picker" role="dialog" aria-label="Colors">
+    <div class="picker-head">
+      <h2 class="picker-title">Themes</h2>
+      <div class="window-controls">
+        <button type="button" data-window="close" id="close" aria-label="Close" title="Close">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+        </button>
+      </div>
+    </div>
+    <div class="palettes" id="palettes" role="radiogroup" aria-label="Themes"></div>
+    <h2 class="picker-title">Colors <span class="picker-hint" id="picker-hint"></span></h2>
+    <div class="editor">
+      <div class="wheel-col">
+        <div class="wheel-wrap">
+          <canvas class="wheel" id="wheel" aria-label="Color wheel"></canvas>
+          <span class="wheel-dot" id="wheel-dot"></span>
+        </div>
+        <input class="lightness" id="lightness" type="range" min="0" max="1000" aria-label="Lightness" title="Lightness">
+      </div>
+      <div class="roles" id="roles" role="radiogroup" aria-label="Color to edit"></div>
+    </div>
+  </div>
+  <script src="themes.js"></script>
+  <script src="colors.js"></script>
+</body>
+</html>

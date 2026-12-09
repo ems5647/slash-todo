@@ -1,8 +1,7 @@
 'use strict';
 
 // ---------- Storage ----------
-// In the desktop app, window.todoStore (from preload.js) saves to a JSON file.
-// Opened in a plain browser, it falls back to localStorage so the page still works.
+// Falls back to localStorage outside Electron
 
 const STORAGE_KEY = 'slash-todo';
 
@@ -30,7 +29,13 @@ const store = window.todoStore ?? {
     }
   },
   fitHeight() {},
-  setTheme() {},
+  setAppearance() {},
+  colorsToggle() {},
+  colorsButton() {},
+  colorsState() {},
+  onColorsOpen() {},
+  onColorsTheme() {},
+  onColorsRole() {},
   onSized() {},
   onRefit() {},
   onZoom() {},
@@ -43,9 +48,24 @@ const store = window.todoStore ?? {
   setFloat() {},
 };
 
-const THEMES = {
-  blush: { next: 'winter', label: 'Switch to Winter theme' },
-  winter: { next: 'blush', label: 'Switch to Blush theme' },
+// Preset themes live in styles.css; "custom" is built from five key colors (src/themes.js)
+const THEMES = { blush: 'Blush', winter: 'Winter', nature: 'Nature', summer: 'Summer', custom: 'Custom' };
+const ROLES = [
+  { key: 'outer', name: 'Background' },
+  { key: 'card', name: 'Card' },
+  { key: 'ink', name: 'Text' },
+  { key: 'fill', name: 'Accent' },
+  { key: 'done-box', name: 'Done' },
+];
+const cleanKeys = (keys) => {
+  if (!keys || typeof keys !== 'object') return null;
+  const clean = {};
+  for (const { key } of ROLES) {
+    const hex = window.themes.parseHex(keys[key] ?? '');
+    if (!hex) return null;
+    clean[key] = hex;
+  }
+  return clean;
 };
 
 const newId = () =>
@@ -61,7 +81,7 @@ const SAMPLE = {
   ],
 };
 
-let state = { theme: 'blush', tasks: [], float: false };
+let state = { theme: 'blush', custom: null, dark: null, tasks: [], float: false };
 
 function persist() {
   store.save(state).catch((err) => console.error('Could not save tasks', err));
@@ -79,6 +99,7 @@ const progressFill = $('progress-fill');
 const count = $('count');
 const themeSwitch = $('theme-switch');
 const floatToggle = $('float-toggle');
+const darkToggle = $('dark-toggle');
 const template = $('task-template');
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -92,7 +113,7 @@ function render() {
   list.replaceChildren(...state.tasks.map(renderTask));
   renderSummary();
 
-  // Re-rendering replaces the row elements, so put keyboard focus back where it was
+  // Restore focus after re-render
   if (focusId && focusClass) {
     list.querySelector(`[data-id="${CSS.escape(focusId)}"] .${focusClass}`)?.focus({ preventScroll: true });
   }
@@ -122,15 +143,36 @@ function renderSummary() {
   progress.setAttribute('aria-valuenow', String(done));
 }
 
+// Dark mode follows the system until the moon button is used
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => state.dark ?? systemDark.matches;
+
 function applyTheme() {
-  const theme = THEMES[state.theme];
   document.documentElement.dataset.theme = state.theme;
-  themeSwitch.setAttribute('aria-label', theme.label);
-  themeSwitch.title = theme.label;
-  store.setTheme(state.theme);
+  window.themes.apply({ keys: state.theme === 'custom' ? state.custom : null, dark: isDark() });
+  const darkLabel = isDark() ? 'Switch to light mode' : 'Switch to dark mode';
+  darkToggle.setAttribute('aria-pressed', String(isDark()));
+  darkToggle.setAttribute('aria-label', darkLabel);
+  darkToggle.title = darkLabel;
+  store.colorsState({ theme: state.theme, custom: state.custom, dark: isDark() });
+  sendAppearanceSoon();
 }
 
-// "Float" keeps the window above every other window
+systemDark.addEventListener('change', () => state.dark === null && applyTheme());
+
+// Window background + app icon, drawn from the theme colors
+let appearanceRun = 0;
+let appearanceTimer;
+function sendAppearanceSoon() {
+  clearTimeout(appearanceTimer);
+  appearanceTimer = setTimeout(sendAppearance, 120);
+}
+async function sendAppearance() {
+  const run = ++appearanceRun;
+  const images = await window.appIcon.images();
+  if (run === appearanceRun) store.setAppearance(images);
+}
+
 function applyFloat() {
   const label = state.float ? 'Stop floating on top' : 'Float on top of other windows';
   floatToggle.setAttribute('aria-pressed', String(state.float));
@@ -139,7 +181,6 @@ function applyFloat() {
   store.setFloat(state.float);
 }
 
-// Tell the app how tall the content wants to be, so the window hugs the card
 function fitWindow() {
   const body = getComputedStyle(document.body);
   const hidden = listScroll.scrollHeight - listScroll.clientHeight;
@@ -147,9 +188,7 @@ function fitWindow() {
   store.fitHeight(height);
 }
 
-// ---------- Smooth moves ----------
-// Note where each row sits on screen, re-render, then slide every row from its old
-// spot to its new one, so you can see where a task went instead of it jumping.
+// ---------- Row animation (FLIP) ----------
 
 function rowPositions() {
   const positions = new Map();
@@ -172,7 +211,7 @@ function slideFrom(before) {
     moved.push(li);
   }
   if (!moved.length) return;
-  list.getBoundingClientRect(); // lock in the start positions before animating
+  list.getBoundingClientRect();
   for (const li of moved) {
     li.style.transition = 'transform 0.26s cubic-bezier(0.2, 0.7, 0.3, 1), background-color 0.15s ease';
     li.style.transform = '';
@@ -180,7 +219,6 @@ function slideFrom(before) {
   }
 }
 
-// Change the list, save it, and animate rows into their new places
 function update(change) {
   const before = rowPositions();
   change();
@@ -201,12 +239,13 @@ function toggle(id) {
     const [task] = state.tasks.splice(index, 1);
     task.done = !task.done;
     if (task.done) {
-      state.tasks.unshift(task); // finished tasks move to the top
+      state.tasks.unshift(task);
     } else {
       const firstOpen = state.tasks.findIndex((t) => !t.done);
-      state.tasks.splice(firstOpen < 0 ? state.tasks.length : firstOpen, 0, task); // back to the top of the open tasks
+      state.tasks.splice(firstOpen < 0 ? state.tasks.length : firstOpen, 0, task);
     }
   });
+  if (state.tasks.every((t) => t.done)) confetti();
 }
 
 function move(from, to) {
@@ -221,7 +260,6 @@ function remove(id) {
   const index = indexOf(id);
   if (index < 0) return;
   update(() => state.tasks.splice(index, 1));
-  // Keep keyboard users in the list: focus the next row, or the add button
   const next = list.children[index] ?? list.children[index - 1];
   (next?.querySelector('.box') ?? addRow).focus();
 }
@@ -235,7 +273,7 @@ function rename(id, text) {
   persist();
 }
 
-// Swap a row's label for a text field. onDone(text | null) runs once: null means cancelled.
+// onDone(text | null); null = cancelled
 function openEditor(li, { value = '', placeholder = '', onDone }) {
   li.classList.add('editing');
   const input = document.createElement('input');
@@ -304,15 +342,13 @@ function openDraft() {
       }
       addRow.hidden = false;
       render();
-      if (keepGoing) openDraft(); // Enter adds the task and opens a fresh line for the next one
+      if (keepGoing) openDraft();
       else if (text === null) addRow.focus();
     },
   });
 }
 
 // ---------- Drag to reorder ----------
-// Press on a task and move at least a few pixels to pick it up. The other rows slide
-// aside to show where it will land. Near the top or bottom of a long list, it scrolls.
 
 const DRAG_START_DISTANCE = 5;
 const EDGE_SCROLL_ZONE = 36;
@@ -323,7 +359,7 @@ list.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || drag) return;
   const li = e.target.closest('.task');
   if (!li?.dataset.id || e.target.closest('.delete')) return;
-  if (list.querySelector('.editing')) return; // finish the edit first
+  if (list.querySelector('.editing')) return;
   drag = { li, pointerId: e.pointerId, startY: e.clientY, lastY: e.clientY, active: false };
 });
 
@@ -337,7 +373,6 @@ function startDrag() {
     from: rows.indexOf(drag.li),
     startScroll: scroll,
     slot: drag.li.getBoundingClientRect().height + gap,
-    // Row centers in list coordinates, so scrolling during the drag doesn't skew them
     centers: rows.map((row) => {
       const box = row.getBoundingClientRect();
       return box.top + box.height / 2 + scroll;
@@ -358,12 +393,11 @@ function startDrag() {
 
 function updateDrag() {
   const raw = drag.lastY - drag.startY + (listScroll.scrollTop - drag.startScroll);
-  // Keep the lifted row between the first and last slots so the list edge never clips it
   const first = drag.centers[0] - drag.centers[drag.from];
   const last = drag.centers[drag.centers.length - 1] - drag.centers[drag.from];
   const dy = Math.min(last, Math.max(first, raw));
   drag.li.style.transform = `translateY(${unzoom(dy)}px) scale(1.015)`;
-  const center = drag.centers[drag.from] + raw; // drop spot follows the pointer, even past the ends
+  const center = drag.centers[drag.from] + raw;
   let to = drag.from;
   drag.rows.forEach((row, i) => {
     let shift = 0;
@@ -412,10 +446,9 @@ function endDrag(e) {
   if (!finished.active) return;
 
   cancelAnimationFrame(finished.frame);
-  // The click that follows releasing the mouse shouldn't also check the task off
   ignoreClicksUntil = performance.now() + 300;
 
-  const before = rowPositions(); // where rows are drawn right now, mid-drag
+  const before = rowPositions();
   list.classList.remove('reordering');
   document.body.classList.remove('is-dragging');
   finished.li.classList.remove('dragging');
@@ -435,8 +468,7 @@ window.addEventListener('pointercancel', endDrag);
 
 // ---------- Events ----------
 
-// Single click on a task's text checks it off; double click edits it.
-// The short delay lets a double click cancel the pending toggle.
+// Click toggles, double click edits
 let clickTimer = null;
 
 list.addEventListener('click', (e) => {
@@ -477,8 +509,10 @@ list.addEventListener('keydown', (e) => {
 
 addRow.addEventListener('click', openDraft);
 
-themeSwitch.addEventListener('click', () => {
-  state.theme = THEMES[state.theme].next;
+themeSwitch.addEventListener('click', () => store.colorsToggle(buttonRect()));
+
+darkToggle.addEventListener('click', () => {
+  state.dark = !isDark();
   applyTheme();
   persist();
 });
@@ -489,14 +523,12 @@ floatToggle.addEventListener('click', () => {
   persist();
 });
 
-// Closing the window: finish any edit still being typed, then save before the window goes away.
-// (Every other change is already saved the moment it happens.)
+// Save any open edit on close
 window.addEventListener('beforeunload', () => {
   if (document.activeElement?.classList.contains('edit')) document.activeElement.blur();
   store.saveNow(state);
 });
 
-// Ctrl/Cmd+N starts a new task from anywhere
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n' && !addRow.hidden) {
     e.preventDefault();
@@ -506,7 +538,6 @@ document.addEventListener('keydown', (e) => {
 
 new ResizeObserver(fitWindow).observe(card);
 
-// Once you've resized the window yourself, the card fills it instead of the window hugging the card
 store.onSized((sized) => {
   document.documentElement.toggleAttribute('data-sized', sized);
   if (!sized) fitWindow();
@@ -514,9 +545,7 @@ store.onSized((sized) => {
 store.onRefit(fitWindow);
 
 // ---------- Text size ----------
-// Ctrl/Cmd + = / - / scroll change only the text (--text), not the window, cards, icons or spacing.
-// The title grows and shrinks much less than the rest (TITLE_SHARE of the change, and never past
-// TITLE_MAX), so even the biggest text setting leaves it a heading, not the whole window.
+// Title gets TITLE_SHARE of the change, capped at TITLE_MAX
 const TITLE_SHARE = 0.35;
 const TITLE_MAX = 1.2;
 store.onTextScale((scale) => {
@@ -525,10 +554,8 @@ store.onTextScale((scale) => {
   root.setProperty('--title-text', String(Math.min(TITLE_MAX, 1 + (scale - 1) * TITLE_SHARE)));
 });
 
-// ---------- Legible at any size ----------
-// When the text size or window gets very small, everything shrinks together, except the task cards,
-// the window buttons and the footer: those stop at LEGIBLE_SCALE of their normal size so they stay readable.
-// They're enlarged back up with CSS zoom (--legible), so pixel moves inside the list are divided by it.
+// ---------- Minimum legible size ----------
+// Cards, window buttons and footer never shrink below LEGIBLE_SCALE (CSS zoom --legible)
 const LEGIBLE_SCALE = 0.85;
 let legible = 1;
 let pageZoom = 1;
@@ -543,24 +570,17 @@ store.onZoom((zoom) => {
 });
 
 // ---------- Jiggle ----------
-// Dragging the window makes the card behave like soft goo: it's held at the top (where you grab it),
-// so the bottom trails behind, leaning and squishing, then slowly oozes back.
-// Runs once per screen frame from the window's smoothed speed (move events arrive unevenly).
-// The faster you drag, the further it leans. Leaning in is quick, so it reacts right away; dragging back
-// and forth makes it swing across, a little past center, like a pendulum of goo; once you stop, it oozes
-// back slowly. Swinging and oozing both have speed limits, so it never snaps.
-// The window's position comes from the page itself on Windows, and from the app on Mac, where the page
-// only learns the new position once the drag ends.
-const JIGGLE_MAX = 10; // px the bottom edge can trail, at most (soft limit, never a hard stop)
-const JIGGLE_LEAN = 0.012; // px of lean per px/s of drag speed
-const JIGGLE_SMOOTHING = 0.3; // 0..1, higher = follows the drag speed more closely, lower = smoother
-const JIGGLE_IN = { stiffness: 220, damping: 30 }; // leaning into a drag: quick, no wobble
-const JIGGLE_OUT = { stiffness: 30, damping: 7.5 }; // oozing back: slow, one soft sway
-const JIGGLE_OUT_SPEED = 45; // px/s, the fastest it may ooze back
-const JIGGLE_SWING = { stiffness: 90, damping: 8 }; // changing direction mid-drag: swings across, a bit past
-const JIGGLE_SWING_SPEED = 150; // px/s, the fastest it may swing across
-const JIGGLE_MOVING = 40; // px/s of drag speed that counts as still dragging (vs. let go)
-const reported = { x: 0, y: 0, at: -1 }; // latest window position sent by the app (Mac)
+// Card leans and squishes while the window is dragged, then settles
+const JIGGLE_MAX = 10; // px
+const JIGGLE_LEAN = 0.012; // px per px/s
+const JIGGLE_SMOOTHING = 0.3;
+const JIGGLE_IN = { stiffness: 220, damping: 30 };
+const JIGGLE_OUT = { stiffness: 30, damping: 7.5 };
+const JIGGLE_OUT_SPEED = 45; // px/s
+const JIGGLE_SWING = { stiffness: 90, damping: 8 };
+const JIGGLE_SWING_SPEED = 150; // px/s
+const JIGGLE_MOVING = 40; // px/s
+const reported = { x: 0, y: 0, at: -1 }; // Mac
 store.onWindowPosition(({ x, y }) => Object.assign(reported, { x, y, at: performance.now() }));
 const windowPosition = () =>
   store.platform === 'darwin' && reported.at >= 0 ? [reported.x, reported.y] : [window.screenX, window.screenY];
@@ -575,8 +595,8 @@ function drawJiggle() {
     return;
   }
   const h = card.offsetHeight || 400;
-  const lean = (Math.atan(x / h) * 180) / Math.PI; // bottom trails sideways
-  const stretch = y / h; // bottom trails up (squash) or down (stretch)
+  const lean = (Math.atan(x / h) * 180) / Math.PI;
+  const stretch = y / h;
   card.style.transform =
     `translateX(${(x * 0.15).toFixed(2)}px) skewX(${lean.toFixed(3)}deg) ` +
     `scale(${(1 - stretch * 0.5).toFixed(4)}, ${(1 + stretch).toFixed(4)})`;
@@ -585,7 +605,6 @@ function drawJiggle() {
 function jiggleStep(now) {
   const dt = Math.max(0.004, Math.min(0.05, (now - jiggle.time) / 1000));
   jiggle.time = now;
-  // Window speed this frame (screen px/s), smoothed, in page pixels
   const [sx, sy] = windowPosition();
   const rawX = (sx - jiggle.sx) / dt / pageZoom;
   const rawY = (sy - jiggle.sy) / dt / pageZoom;
@@ -595,10 +614,10 @@ function jiggleStep(now) {
   jiggle.wy += (rawY - jiggle.wy) * JIGGLE_SMOOTHING;
 
   for (const [p, v, w] of [['x', 'vx', 'wx'], ['y', 'vy', 'wy']]) {
-    const target = soft(-jiggle[w] * JIGGLE_LEAN); // trails opposite to the drag
+    const target = soft(-jiggle[w] * JIGGLE_LEAN);
     const dragging = Math.abs(jiggle[w]) > JIGGLE_MOVING;
     const leaningIn = Math.abs(target) > Math.abs(jiggle[p]) && target * jiggle[p] >= 0;
-    const swinging = dragging && !leaningIn && target * jiggle[p] < 0; // drag reversed: swing across
+    const swinging = dragging && !leaningIn && target * jiggle[p] < 0;
     const mode = leaningIn ? JIGGLE_IN : swinging ? JIGGLE_SWING : JIGGLE_OUT;
     const limit = leaningIn ? Infinity : swinging ? JIGGLE_SWING_SPEED : JIGGLE_OUT_SPEED;
     jiggle[v] += (mode.stiffness * (target - jiggle[p]) - mode.damping * jiggle[v]) * dt;
@@ -607,7 +626,6 @@ function jiggleStep(now) {
   }
   drawJiggle();
 
-  // Stop once the window has been still for a moment and the goo has settled
   const moving = Math.abs(rawX) + Math.abs(rawY) > 1;
   jiggle.still = moving ? 0 : jiggle.still + dt;
   const calm = Math.hypot(jiggle.x, jiggle.y) < 0.03 && Math.hypot(jiggle.vx, jiggle.vy) < 0.3;
@@ -619,17 +637,14 @@ function jiggleStep(now) {
   jiggle.frame = requestAnimationFrame(jiggleStep);
 }
 
-// The app says when the window starts moving; from there the frame loop takes over
 store.onMoved(() => {
   if (reduceMotion.matches || drag || jiggle.frame) return;
-  // Start measuring from here (the page's idea of the position may lag this message by a frame)
   [jiggle.sx, jiggle.sy] = windowPosition();
   jiggle.time = performance.now() - 16;
   jiggle.still = 0;
   jiggle.frame = requestAnimationFrame(jiggleStep);
 });
 
-// Minimize / maximize / close, in the card's top-right corner
 const maximizeButton = document.querySelector('[data-window="maximize"]');
 document.getElementById('window-controls').addEventListener('click', (e) => {
   const button = e.target.closest('[data-window]');
@@ -642,7 +657,6 @@ store.onMaximized((on) => {
   maximizeButton.title = label;
 });
 
-// Ctrl+scroll (Cmd+scroll on Mac) changes the text size
 let wheelAt = 0;
 window.addEventListener(
   'wheel',
@@ -650,12 +664,128 @@ window.addEventListener(
     if (!(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
     const now = performance.now();
-    if (now - wheelAt < 60 || e.deltaY === 0) return; // one step per notch, even on touchpads
+    if (now - wheelAt < 60 || e.deltaY === 0) return;
     wheelAt = now;
     store.textSize(e.deltaY < 0 ? 1 : -1);
   },
   { passive: false },
 );
+
+// ---------- Confetti (all tasks done) ----------
+
+function confetti() {
+  if (reduceMotion.matches) return;
+  document.querySelector('.confetti')?.remove();
+  const canvas = document.createElement('canvas');
+  canvas.className = 'confetti';
+  canvas.setAttribute('aria-hidden', 'true');
+  document.body.append(canvas);
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.scale(dpr, dpr);
+
+  const css = getComputedStyle(document.body);
+  const colors = ['--fill', '--accent', '--done-box', '--box-border'].map((v) => css.getPropertyValue(v).trim());
+  colors.push('#E8B04B');
+
+  // Burst up from the progress bar
+  const bar = progress.getBoundingClientRect();
+  const pieces = Array.from({ length: 90 }, () => {
+    const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.3;
+    const speed = 380 + Math.random() * 420;
+    return {
+      x: bar.left + Math.random() * bar.width,
+      y: bar.top,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      w: 5 + Math.random() * 5,
+      h: 3 + Math.random() * 4,
+      round: Math.random() < 0.25,
+      spin: (Math.random() - 0.5) * 12,
+      turn: Math.random() * Math.PI * 2,
+      flutter: Math.random() * Math.PI * 2,
+      color: colors[Math.floor(Math.random() * colors.length)],
+    };
+  });
+
+  const LIFE = 2600;
+  let start = null;
+  let last = null;
+  const frame = (now) => {
+    start ??= now;
+    const dt = Math.min(0.05, (now - (last ?? now)) / 1000);
+    last = now;
+    const age = now - start;
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalAlpha = Math.min(1, (LIFE - age) / 600);
+    for (const p of pieces) {
+      p.vy += 900 * dt;
+      p.vx *= 1 - 1.6 * dt;
+      p.vy *= 1 - 1.6 * dt;
+      p.flutter += 6 * dt;
+      p.turn += p.spin * dt;
+      p.x += (p.vx + Math.sin(p.flutter) * 30) * dt;
+      p.y += p.vy * dt;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.turn);
+      ctx.fillStyle = p.color;
+      if (p.round) {
+        ctx.beginPath();
+        ctx.arc(0, 0, p.h / 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.scale(1, Math.cos(p.flutter));
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      }
+      ctx.restore();
+    }
+    if (age < LIFE) requestAnimationFrame(frame);
+    else canvas.remove();
+  };
+  requestAnimationFrame(frame);
+}
+
+// ---------- Colors panel ----------
+// Opens in its own window beside the app (src/colors.js); its edits are applied and saved here
+
+// The palette button, in window pixels; the eyedropper leaves it clickable
+function buttonRect() {
+  const r = themeSwitch.getBoundingClientRect();
+  return { x: r.left * pageZoom, y: r.top * pageZoom, width: r.width * pageZoom, height: r.height * pageZoom };
+}
+
+const presetCache = {};
+const currentKeys = () =>
+  (state.theme === 'custom' && state.custom) || (presetCache[state.theme] ??= window.themes.presetKeys(state.theme));
+
+let colorsOpen = false;
+store.onColorsOpen((open) => {
+  colorsOpen = open;
+  themeSwitch.setAttribute('aria-expanded', String(open));
+});
+window.addEventListener('resize', () => colorsOpen && store.colorsButton(buttonRect()));
+
+store.onColorsTheme((theme) => {
+  if (!THEMES[theme] || (theme === 'custom' && !state.custom)) return;
+  state.theme = theme;
+  applyTheme();
+  persist();
+});
+
+// Editing a preset starts a custom theme from its colors
+store.onColorsRole(({ key, hex, final }) => {
+  const clean = window.themes.parseHex(hex);
+  if (!clean || !ROLES.some((r) => r.key === key)) return;
+  state.custom = { ...currentKeys(), [key]: clean };
+  state.theme = 'custom';
+  applyTheme();
+  if (final) persist();
+});
 
 // ---------- Start ----------
 
@@ -669,8 +799,14 @@ window.addEventListener(
   }
   const isValid = saved && Array.isArray(saved.tasks);
   state = isValid
-    ? { theme: THEMES[saved.theme] ? saved.theme : 'blush', tasks: saved.tasks, float: saved.float === true }
-    : { ...structuredClone(SAMPLE), float: false };
+    ? {
+        theme: THEMES[saved.theme] && (saved.theme !== 'custom' || cleanKeys(saved.custom)) ? saved.theme : 'blush',
+        custom: cleanKeys(saved.custom),
+        dark: typeof saved.dark === 'boolean' ? saved.dark : null,
+        tasks: saved.tasks,
+        float: saved.float === true,
+      }
+    : { ...structuredClone(SAMPLE), custom: null, dark: null, float: false };
   if (!isValid) persist();
   applyTheme();
   applyFloat();

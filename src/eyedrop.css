@@ -1,0 +1,18 @@
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  /* Nearly invisible, so the window still receives clicks */
+  background: rgb(0 0 0 / 0.004);
+  cursor: crosshair;
+}
+
+canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}

@@ -1,0 +1,30 @@
+/* The Colors panel as its own see-through window: room around it for the shadow */
+html,
+body {
+  height: auto;
+  background: transparent;
+}
+
+body {
+  display: inline-block;
+  padding: 12px 16px 20px;
+  font-size: 15px;
+}
+
+.picker {
+  position: static;
+  zoom: 1;
+}
+
+/* Close button, same as the app's */
+.picker-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: -4px;
+}
+
+html .picker-head .window-controls {
+  display: flex;
+  zoom: 1;
+}
