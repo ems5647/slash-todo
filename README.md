@@ -20,10 +20,6 @@ The app isn't signed:
 - Windows: on "Windows protected your PC", click **More info → Run anyway**.
 - Mac: right-click the app → **Open**, or **System Settings → Privacy & Security → Open Anyway**.
 
-Rebuild after code changes. Comment-only changes don't need a rebuild.
-
-The app icon is drawn live from the theme colors (`src/icon.js`). The `.exe`/`.dmg` icon is fixed at build time: after changing the drawing, run `npx electron build/make-icon.js`, then rebuild.
-
 ## Use
 
 | Action | Result |
