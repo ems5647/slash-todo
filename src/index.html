@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en" data-theme="blush">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Slash Todo</title>
+  <link rel="stylesheet" href="../node_modules/@fontsource/averia-serif-libre/700.css">
+  <link rel="stylesheet" href="../node_modules/@fontsource/averia-serif-libre/400.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="card" id="card">
+    <header class="card-head">
+      <h1 class="title">//TODO:</h1>
+      <!-- Window buttons (desktop app only; there's no system title bar) -->
+      <div class="window-controls" id="window-controls">
+        <button type="button" data-window="minimize" aria-label="Minimize" title="Minimize">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8h9" /></svg>
+        </button>
+        <button type="button" data-window="maximize" aria-label="Maximize" title="Maximize">
+          <svg class="icon-maximize" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="2" /></svg>
+          <svg class="icon-restore" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3" y="5.5" width="7.5" height="7.5" rx="1.8" /><path d="M5.5 3.2h5.3a2 2 0 0 1 2 2v5.3" /></svg>
+        </button>
+        <button type="button" data-window="close" aria-label="Close" title="Close">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="list-scroll" id="list-scroll">
+      <ul class="tasks" id="tasks" aria-label="Tasks. Drag a task, or press Alt plus Up or Down, to reorder."></ul>
+      <button class="add-row" id="add-row" type="button">
+        <svg class="plus" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+          <path d="M10 4.5v11M4.5 10h11" />
+        </svg>
+        <span>Add a task</span>
+      </button>
+    </div>
+
+    <div class="progress" id="progress" role="progressbar" aria-label="Tasks done" aria-valuemin="0">
+      <div class="progress-fill" id="progress-fill"></div>
+    </div>
+
+    <footer class="footer">
+      <button class="theme-switch" id="theme-switch" type="button">
+        <!-- Shown on Blush: go to Winter -->
+        <svg class="icon-snow" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+          <g id="snow-arm">
+            <path d="M8 1.5v13" />
+            <path d="M6.2 2.9 8 4.6l1.8-1.7" />
+            <path d="M6.2 13.1 8 11.4l1.8 1.7" />
+          </g>
+          <use href="#snow-arm" transform="rotate(60 8 8)" />
+          <use href="#snow-arm" transform="rotate(120 8 8)" />
+        </svg>
+        <!-- Shown on Winter: go to Blush -->
+        <svg class="icon-flower" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+          <path d="M6.68 6.18A2.55 2.55 0 1 1 9.32 6.18A2.55 2.55 0 1 1 10.14 8.69A2.55 2.55 0 1 1 8 10.25A2.55 2.55 0 1 1 5.86 8.69A2.55 2.55 0 1 1 6.68 6.18Z" />
+          <circle cx="8" cy="7.9" r="1.2" />
+        </svg>
+      </button>
+      <span class="count" id="count" aria-live="polite"></span>
+      <button class="float-toggle" id="float-toggle" type="button" aria-pressed="false">
+        <!-- Pushpin: filled while the window floats on top -->
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+          <path d="M12 17v5" />
+          <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z" />
+        </svg>
+      </button>
+    </footer>
+  </main>
+
+  <template id="task-template">
+    <li class="task">
+      <button class="box" type="button" role="checkbox">
+        <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M5.6 10.25l2.9 2.9 5.9-6.3" /></svg>
+      </button>
+      <span class="label"></span>
+      <button class="delete" type="button">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+      </button>
+    </li>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>
