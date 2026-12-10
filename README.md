@@ -2,6 +2,8 @@
 
 A small desktop to-do list for Windows and Mac, built with Electron.
 
+I was tired of over-engineered, over-the-top to-do list apps, and this to-do list is everything I personally want out of a to-do list and nothing more~
+
 ## Run
 
 ```
@@ -39,7 +41,7 @@ The app isn't signed:
 
 Keyboard on a focused task: `Space` check, `F2` edit, `Delete` remove, `Alt+↑/↓` move.
 
-Drag the window by the margin or the title. Resize it to scale everything.
+Drag the window by the margin or the title.
 
 ## Data
 
