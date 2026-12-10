@@ -819,6 +819,76 @@ function popperSound() {
   cheerFade = requestAnimationFrame(fade);
 }
 
+// Little themed shapes mixed into the confetti for the preset themes.
+// Each draws centered on 0,0 with radius r in the current fill color.
+const CONFETTI_SHAPES = {
+  blush(ctx, r, accent) {
+    // Five-petal flower with a contrasting center
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * r * 0.52, Math.sin(a) * r * 0.52, r * 0.46, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+  },
+  winter(ctx, r) {
+    // Six arms, each with a pair of small branches
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = Math.max(1.2, r * 0.18);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(c * r, s * r);
+      for (const side of [-1, 1]) {
+        const b = a + side * 0.75;
+        ctx.moveTo(c * r * 0.55, s * r * 0.55);
+        ctx.lineTo(c * r * 0.55 + Math.cos(b) * r * 0.35, s * r * 0.55 + Math.sin(b) * r * 0.35);
+      }
+    }
+    ctx.stroke();
+  },
+  nature(ctx, r, accent) {
+    // Pointed leaf with a center vein
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.quadraticCurveTo(r * 0.95, 0, 0, r);
+    ctx.quadraticCurveTo(-r * 0.95, 0, 0, -r);
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha *= 0.7;
+    ctx.lineWidth = Math.max(0.7, r * 0.08);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.6);
+    ctx.lineTo(0, r * 0.85);
+    ctx.stroke();
+  },
+  summer(ctx, r) {
+    // Round sun with eight rays
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = Math.max(1.2, r * 0.18);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      ctx.moveTo(Math.cos(a) * r * 0.75, Math.sin(a) * r * 0.75);
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.stroke();
+  },
+};
+
 function confetti() {
   popperSound();
   if (reduceMotion.matches) return;
@@ -838,12 +908,36 @@ function confetti() {
   const css = getComputedStyle(document.body);
   const colors = ['--fill', '--accent', '--done-box', '--box-border'].map((v) => css.getPropertyValue(v).trim());
   colors.push('#E8B04B');
+  const pick = (not) => {
+    const options = colors.filter((c) => c !== not);
+    return options[Math.floor(Math.random() * options.length)];
+  };
+  const cardColor = css.getPropertyValue('--card').trim();
+
+  // Preset themes swap about a third of the pieces for their own shape
+  const themed = CONFETTI_SHAPES[state.theme];
 
   // Burst up from the progress bar
   const bar = progress.getBoundingClientRect();
   const pieces = Array.from({ length: 90 }, () => {
     const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.3;
     const speed = 380 + Math.random() * 420;
+    const color = colors[Math.floor(Math.random() * colors.length)];
+    if (themed && Math.random() < 0.35) {
+      return {
+        x: bar.left + Math.random() * bar.width,
+        y: bar.top,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        shape: themed,
+        r: 4.5 + Math.random() * 2.5,
+        detail: state.theme === 'nature' ? cardColor : pick(color),
+        spin: (Math.random() - 0.5) * 6,
+        turn: Math.random() * Math.PI * 2,
+        flutter: Math.random() * Math.PI * 2,
+        color,
+      };
+    }
     return {
       x: bar.left + Math.random() * bar.width,
       y: bar.top,
@@ -855,7 +949,7 @@ function confetti() {
       spin: (Math.random() - 0.5) * 12,
       turn: Math.random() * Math.PI * 2,
       flutter: Math.random() * Math.PI * 2,
-      color: colors[Math.floor(Math.random() * colors.length)],
+      color,
     };
   });
 
@@ -881,12 +975,15 @@ function confetti() {
       ctx.translate(p.x, p.y);
       ctx.rotate(p.turn);
       ctx.fillStyle = p.color;
-      if (p.round) {
+      // Flip like a tumbling flake: squash one axis as it turns over
+      ctx.scale(1, Math.cos(p.flutter));
+      if (p.shape) {
+        p.shape(ctx, p.r, p.detail);
+      } else if (p.round) {
         ctx.beginPath();
         ctx.arc(0, 0, p.h / 1.5, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        ctx.scale(1, Math.cos(p.flutter));
         ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
       }
       ctx.restore();

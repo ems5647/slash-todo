@@ -767,12 +767,13 @@ body.is-dragging * {
   height: 24px;
   margin: -12px 0 0 -4.5px;
   border-radius: 6px;
-  color: var(--accent);
-  transition: transform 0.15s ease;
+  color: var(--muted);
+  transition: transform 0.15s ease, color 0.15s ease;
 }
 
 .theme-switch:hover,
 .theme-switch[aria-expanded="true"] {
+  color: var(--accent);
   transform: rotate(-12deg) scale(1.1);
 }
 
