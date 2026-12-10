@@ -258,7 +258,7 @@ function createWindow() {
   }
   // Colors panel: keep the eyedropper above the app, follow the app, close with it
   w.on('focus', () => {
-    if (colors?.owner === w) for (const { win: o } of colors.overlays) if (alive(o)) o.moveTop();
+    if (colors?.owner === w) for (const { win: o } of colors.overlays) if (alive(o) && o.isVisible()) o.moveTop();
   });
   w.on('blur', () => colors?.owner === w && checkFocus());
   w.on('move', () => colors?.owner === w && followOwner());
@@ -442,8 +442,8 @@ ipcMain.on('window:control', (e, action) => {
 
 // ---------- Colors panel + eyedropper ----------
 // The panel is its own small window beside the app. When the panel asks for the eyedropper, a
-// see-through window covers each display and samples a screenshot taken at that moment, so a click
-// anywhere picks a color. The panel and the app's palette button stay clickable.
+// see-through window covers each display and samples a frame of the screen taken at that moment,
+// so a click anywhere picks a color. The panel and the app's palette button stay clickable.
 
 let colors = null; // { owner, panel, button, offset, overlays: [{ win, display }], eyedrop, openedAt }
 const colorsState = new WeakMap(); // last theme state each app window sent
@@ -540,6 +540,7 @@ function openColors(owner, button) {
   });
   panel.loadFile(path.join(__dirname, 'src', 'colors.html'));
   owner.webContents.send('colors:open', true);
+  makeOverlays(session);
 }
 
 function closeColors() {
@@ -561,31 +562,31 @@ function checkFocus() {
   }, 0);
 }
 
-function stopEyedrop() {
-  if (!colors) return;
-  colors.eyedrop = null;
-  for (const { win: o } of colors.overlays) if (alive(o)) o.destroy();
-  colors.overlays = [];
-  if (alive(colors.panel)) colors.panel.webContents.send('colors:eyedrop', false);
+// Listing screens stalls the app for a moment, so it's done once in the background and again only
+// when displays change
+let screenSources = null;
+function loadScreenSources() {
+  screenSources = desktopCapturer
+    .getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
+    .catch((err) => {
+      console.error('Could not list screens for the eyedropper', err);
+      screenSources = null;
+      return [];
+    });
+  return screenSources;
 }
-
-async function startEyedrop(session) {
-  if (session.eyedrop) return;
-  const run = {};
-  session.eyedrop = run;
-  const displays = screen.getAllDisplays();
-  const width = Math.max(...displays.map((d) => Math.round(d.size.width * d.scaleFactor)));
-  const height = Math.max(...displays.map((d) => Math.round(d.size.height * d.scaleFactor)));
-  let sources = [];
-  try {
-    sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width, height } });
-  } catch (err) {
-    console.error('Could not capture the screen for the eyedropper', err);
+app.whenReady().then(() => {
+  setTimeout(loadScreenSources, 2500);
+  for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) {
+    screen.on(event, () => {
+      screenSources = null;
+    });
   }
-  if (colors !== session || session.eyedrop !== run) return;
-  for (const display of displays) {
-    const source = sources.find((src) => src.display_id === String(display.id)) ?? (displays.length === 1 ? sources[0] : null);
-    if (!source || source.thumbnail.isEmpty()) continue;
+});
+
+// The eyedropper windows are made once per panel and only shown while picking
+function makeOverlays(session) {
+  for (const display of screen.getAllDisplays()) {
     const o = new BrowserWindow({
       ...display.bounds,
       show: false,
@@ -603,6 +604,7 @@ async function startEyedrop(session) {
       alwaysOnTop: true,
       webPreferences: {
         preload: path.join(__dirname, 'eyedrop-preload.js'),
+        backgroundThrottling: false,
         contextIsolation: true,
         sandbox: true,
         nodeIntegration: false,
@@ -612,15 +614,46 @@ async function startEyedrop(session) {
     o.setBounds(display.bounds);
     o.webContents.on('will-navigate', (e) => e.preventDefault());
     o.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    session.overlays.push({ win: o, display });
-    const size = source.thumbnail.getSize();
-    o.webContents.once('did-finish-load', () => {
-      if (colors !== session || session.eyedrop !== run || !alive(o)) return;
-      o.webContents.send('eyedrop:shot', { bitmap: source.thumbnail.toBitmap(), width: size.width, height: size.height });
-      sendEyedropRects();
-      o.showInactive();
-    });
+    const loaded = new Promise((resolve) => o.webContents.once('did-finish-load', resolve));
     o.loadFile(path.join(__dirname, 'src', 'eyedrop.html'));
+    session.overlays.push({ win: o, display, loaded });
+  }
+}
+
+function stopEyedrop() {
+  if (!colors) return;
+  colors.eyedrop = null;
+  for (const { win: o } of colors.overlays) {
+    if (!alive(o)) continue;
+    o.hide();
+    o.setIgnoreMouseEvents(false);
+    o.webContents.send('eyedrop:stop');
+  }
+  if (alive(colors.panel)) colors.panel.webContents.send('colors:eyedrop', false);
+}
+
+// Each eyedropper window grabs a frame of its own display, then shows itself
+async function startEyedrop(session) {
+  if (session.eyedrop) return;
+  const run = {};
+  session.eyedrop = run;
+  const ids = screen.getAllDisplays().map((d) => d.id).join();
+  if (ids !== session.overlays.map((o) => o.display.id).join()) {
+    for (const { win: o } of session.overlays) if (alive(o)) o.destroy();
+    session.overlays = [];
+    makeOverlays(session);
+  }
+  const sources = await (screenSources ?? loadScreenSources());
+  if (colors !== session || session.eyedrop !== run) return;
+  for (const overlay of session.overlays) {
+    const source =
+      sources.find((src) => src.display_id === String(overlay.display.id)) ??
+      (session.overlays.length === 1 ? sources[0] : null);
+    if (!source) continue;
+    await overlay.loaded;
+    if (colors !== session || session.eyedrop !== run || !alive(overlay.win)) return;
+    overlay.run = run;
+    overlay.win.webContents.send('eyedrop:start', source.id);
   }
 }
 
@@ -659,6 +692,8 @@ ipcMain.on('colors:size', (e, size) => {
   const width = Math.min(800, Math.max(100, Math.round(size.width)));
   const height = Math.min(1000, Math.max(100, Math.round(size.height)));
   const first = !colors.offset;
+  const [w, h] = colors.panel.getContentSize();
+  if (!first && w === width && h === height) return;
   colors.panel.setContentSize(width, height);
   placePanel();
   if (first) colors.panel.showInactive();
@@ -671,6 +706,14 @@ ipcMain.on('colors:eyedrop', (e, on) => {
 });
 
 // From the eyedropper
+ipcMain.on('eyedrop:ready', (e, ok) => {
+  if (!fromOverlay(e) || !colors.eyedrop) return;
+  const overlay = colors.overlays.find((o) => o.win === BrowserWindow.fromWebContents(e.sender));
+  if (!ok || overlay.run !== colors.eyedrop) return;
+  sendEyedropRects();
+  overlay.win.showInactive();
+  overlay.win.moveTop();
+});
 ipcMain.on('eyedrop:ignore', (e, on) => {
   if (!fromOverlay(e)) return;
   const o = BrowserWindow.fromWebContents(e.sender);

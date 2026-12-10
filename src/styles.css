@@ -214,8 +214,18 @@ button {
   transition: background-color 0.15s ease;
 }
 
-.palette[hidden] {
-  display: none;
+.palette:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.palette:disabled:hover {
+  background: none;
+}
+
+.palette:disabled .palette-strip {
+  box-shadow: inset 0 0 0 1px var(--box-border);
+  background: repeating-linear-gradient(135deg, transparent 0 4px, var(--row) 4px 8px);
 }
 
 .palette:hover {
@@ -280,26 +290,31 @@ button {
   pointer-events: none;
 }
 
+/* Lightness bar: the thumb springs after the pointer and squishes with speed (src/colors.js) */
 .lightness {
-  -webkit-appearance: none;
-  appearance: none;
+  position: relative;
   width: 100%;
   height: 12px;
-  margin: 0;
   border-radius: 6px;
   background: var(--lightness-track, linear-gradient(90deg, #000, #fff));
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
   cursor: pointer;
+  touch-action: none;
 }
 
-.lightness::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 14px;
-  height: 14px;
+.lightness-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
   border: 2px solid #fff;
   border-radius: 50%;
   background: var(--lightness-thumb, #888);
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25), 0 1px 3px rgb(0 0 0 / 0.3);
+  will-change: transform;
+  pointer-events: none;
 }
 
 .roles {
@@ -473,24 +488,42 @@ html[data-sized] .list-scroll {
   padding: 5px 8px 5px 6px;
 }
 
+/* The list's own scrollbar is hidden; .scrollbar draws a wider, springy one (src/app.js) */
 .list-scroll::-webkit-scrollbar {
-  width: 6px;
-}
-
-.list-scroll::-webkit-scrollbar-button {
   display: none;
 }
 
-.list-scroll::-webkit-scrollbar-track {
-  background: transparent;
+.card {
+  position: relative;
 }
 
-.list-scroll::-webkit-scrollbar-thumb {
-  background: var(--add-border);
+.scrollbar {
+  -webkit-app-region: no-drag;
+  position: absolute;
+  right: 9px;
+  width: 16px;
+  cursor: default;
+  touch-action: none;
+}
+
+.scrollbar[hidden] {
+  display: none;
+}
+
+.scrollbar-thumb {
+  position: absolute;
+  top: 0;
+  left: 5px;
+  width: 6px;
   border-radius: 3px;
+  background: var(--add-border);
+  transform-origin: 50% 50%;
+  will-change: transform;
+  transition: background-color 0.15s ease;
 }
 
-.list-scroll::-webkit-scrollbar-thumb:hover {
+.scrollbar:hover .scrollbar-thumb,
+.scrollbar.dragging .scrollbar-thumb {
   background: var(--box-border);
 }
 
@@ -691,6 +724,7 @@ body.is-dragging * {
 .progress {
   flex: none;
   height: 6px;
+  will-change: transform;
   border-radius: 3px;
   background: var(--track);
   overflow: hidden;
@@ -702,7 +736,8 @@ body.is-dragging * {
   border-radius: 3px;
   background: var(--fill);
   transform: translateX(-100%);
-  transition: transform 0.3s ease, background-color 0.25s ease;
+  will-change: transform;
+  transition: background-color 0.25s ease;
 }
 
 .footer {

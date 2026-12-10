@@ -8,6 +8,7 @@ const roles = $('roles');
 const wheel = $('wheel');
 const wheelDot = $('wheel-dot');
 const lightness = $('lightness');
+const thumb = lightness.querySelector('.lightness-thumb');
 const hint = $('picker-hint');
 
 const THEMES = { blush: 'Blush', winter: 'Winter', nature: 'Nature', summer: 'Summer', custom: 'Custom' };
@@ -94,8 +95,10 @@ function render() {
     const theme = button.dataset.palette;
     button.setAttribute('aria-checked', String(theme === state.theme));
     if (theme !== 'custom') continue;
-    button.hidden = !state.custom;
-    if (state.custom) for (const seg of button.querySelectorAll('[data-key]')) seg.style.background = state.custom[seg.dataset.key];
+    // Always takes its spot, so the panel never resizes (which would drop a drag in progress)
+    button.disabled = !state.custom;
+    button.title = state.custom ? '' : 'Edit a color below to make your own';
+    for (const seg of button.querySelectorAll('[data-key]')) seg.style.background = state.custom?.[seg.dataset.key] ?? '';
   }
   for (const { key } of ROLES) {
     showRole(key, keys[key]);
@@ -138,7 +141,7 @@ function showEditor(hex) {
   wheelDot.style.left = `${50 + hs.s * 50 * Math.cos(a)}%`;
   wheelDot.style.top = `${50 - hs.s * 50 * Math.sin(a)}%`;
   wheelDot.style.background = hex;
-  lightness.value = String(Math.round(c.l * 1000));
+  if (!slider.dragging) setSlider(c.l);
   lightness.style.setProperty('--lightness-track', `linear-gradient(90deg, #000, ${fromHsl(hs.h, hs.s, 0.5)}, #fff)`);
   lightness.style.setProperty('--lightness-thumb', hex);
 }
@@ -188,7 +191,7 @@ const wheelColor = (e) => {
   const h = ((Math.atan2(-dy, dx) * 180) / Math.PI + 360) % 360;
   hs = { h, s };
   // At black or white the pick wouldn't show, so the wheel brings it back to the middle
-  const l = Number(lightness.value) / 1000;
+  const l = slider.value;
   return fromHsl(h, s, l < 0.05 || l > 0.95 ? 0.5 : l);
 };
 
@@ -205,10 +208,94 @@ wheel.addEventListener('pointerup', (e) => {
   if (wheel.hasPointerCapture(e.pointerId)) setRole(selectedRole, wheelColor(e), true);
 });
 
-const lightnessColor = () => fromHsl(hs.h, hs.s, Number(lightness.value) / 1000);
-lightness.addEventListener('pointerdown', () => setEyedrop(false));
-lightness.addEventListener('input', () => setRole(selectedRole, lightnessColor(), false));
-lightness.addEventListener('change', () => setRole(selectedRole, lightnessColor(), true));
+// ---------- Lightness bar ----------
+// The value follows the pointer exactly; the thumb chases it on a spring, so it lags a touch,
+// stretches with speed and wobbles when it stops.
+
+const SPRING = { stiffness: 520, damping: 22 };
+const SQUISH = 0.0009; // stretch per px/s
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const slider = { value: 0.5, dragging: false, x: null, v: 0, frame: 0, last: 0 };
+
+function setSlider(value) {
+  slider.value = Math.min(1, Math.max(0, value));
+  lightness.setAttribute('aria-valuenow', String(Math.round(slider.value * 100)));
+  if (slider.x === null || reduceMotion.matches) {
+    slider.x = slider.value;
+    slider.v = 0;
+    drawThumb(0);
+  } else animateThumb();
+}
+
+function drawThumb(pxPerSec) {
+  const width = lightness.clientWidth;
+  const stretch = Math.min(0.45, Math.abs(pxPerSec) * SQUISH);
+  const lean = Math.max(-14, Math.min(14, -pxPerSec * 0.012));
+  thumb.style.transform = `translateX(${slider.x * width}px) skewX(${lean}deg) scale(${1 + stretch}, ${1 - stretch * 0.6})`;
+}
+
+function animateThumb() {
+  if (slider.frame) return;
+  slider.last = performance.now();
+  const step = (now) => {
+    const dt = Math.min(0.032, (now - slider.last) / 1000);
+    slider.last = now;
+    const width = lightness.clientWidth || 1;
+    const force = SPRING.stiffness * (slider.value - slider.x) - SPRING.damping * slider.v;
+    slider.v += force * dt;
+    slider.x += slider.v * dt;
+    drawThumb(slider.v * width);
+    const settled = Math.abs(slider.value - slider.x) * width < 0.2 && Math.abs(slider.v * width) < 4;
+    if (settled && !slider.dragging) {
+      slider.x = slider.value;
+      slider.v = 0;
+      drawThumb(0);
+      slider.frame = 0;
+      return;
+    }
+    slider.frame = requestAnimationFrame(step);
+  };
+  slider.frame = requestAnimationFrame(step);
+}
+
+const lightnessColor = () => fromHsl(hs.h, hs.s, slider.value);
+const sliderAt = (e) => {
+  const box = lightness.getBoundingClientRect();
+  return (e.clientX - box.left) / box.width;
+};
+
+lightness.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  setEyedrop(false);
+  lightness.focus();
+  lightness.setPointerCapture(e.pointerId);
+  slider.dragging = true;
+  setSlider(sliderAt(e));
+  setRole(selectedRole, lightnessColor(), false);
+});
+lightness.addEventListener('pointermove', (e) => {
+  if (!slider.dragging) return;
+  setSlider(sliderAt(e));
+  setRole(selectedRole, lightnessColor(), false);
+});
+const endDrag = (e) => {
+  if (!slider.dragging) return;
+  slider.dragging = false;
+  if (lightness.hasPointerCapture(e.pointerId)) lightness.releasePointerCapture(e.pointerId);
+  setRole(selectedRole, lightnessColor(), true);
+};
+lightness.addEventListener('pointerup', endDrag);
+lightness.addEventListener('pointercancel', endDrag);
+
+lightness.addEventListener('keydown', (e) => {
+  const step = e.shiftKey ? 0.1 : 0.01;
+  const keys = { ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step, Home: -1, End: 1 };
+  if (!(e.key in keys)) return;
+  e.preventDefault();
+  setSlider(slider.value + keys[e.key]);
+  setRole(selectedRole, lightnessColor(), true);
+});
 
 // ---------- Eyedropper ----------
 // On after a color box is clicked: a click anywhere on screen picks into that color. Esc stops it.

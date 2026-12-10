@@ -138,7 +138,7 @@ function renderSummary() {
   const total = state.tasks.length;
   const done = state.tasks.filter((t) => t.done).length;
   count.textContent = total ? `${done} / ${total}` : 'Nothing to do yet';
-  progressFill.style.transform = `translateX(${total ? (done / total) * 100 - 100 : -100}%)`;
+  setProgress(total ? done / total : 0);
   progress.setAttribute('aria-valuemax', String(total));
   progress.setAttribute('aria-valuenow', String(done));
 }
@@ -671,9 +671,156 @@ window.addEventListener(
   { passive: false },
 );
 
+// ---------- Progress bar ----------
+// The fill springs to its new length, overshoots a little and settles; the bar puffs up as it moves.
+
+const PROGRESS_SPRING = { stiffness: 260, damping: 22 };
+const fillBar = { x: null, v: 0, target: 0, frame: 0, last: 0 };
+
+function drawProgress() {
+  const puff = Math.min(0.15, Math.abs(fillBar.v) * 0.05);
+  progressFill.style.transform = `translateX(${(fillBar.x - 1) * 100}%)`;
+  progress.style.transform = puff > 0.005 ? `scaleY(${1 + puff})` : '';
+}
+
+function setProgress(fraction) {
+  fillBar.target = fraction;
+  if (fillBar.x === null || reduceMotion.matches) {
+    fillBar.x = fraction;
+    fillBar.v = 0;
+    drawProgress();
+    return;
+  }
+  if (fillBar.frame) return;
+  fillBar.last = performance.now();
+  const step = (now) => {
+    const dt = Math.min(0.032, (now - fillBar.last) / 1000);
+    fillBar.last = now;
+    fillBar.v += (PROGRESS_SPRING.stiffness * (fillBar.target - fillBar.x) - PROGRESS_SPRING.damping * fillBar.v) * dt;
+    fillBar.x += fillBar.v * dt;
+    drawProgress();
+    if (Math.abs(fillBar.target - fillBar.x) < 0.0005 && Math.abs(fillBar.v) < 0.005) {
+      fillBar.x = fillBar.target;
+      fillBar.v = 0;
+      drawProgress();
+      fillBar.frame = 0;
+      return;
+    }
+    fillBar.frame = requestAnimationFrame(step);
+  };
+  fillBar.frame = requestAnimationFrame(step);
+}
+
+// ---------- Scrollbar ----------
+// Drawn instead of the native one: wider to grab, and the thumb chases the scroll position on a
+// spring, stretching with speed and wobbling a little when it stops.
+
+const scrollbar = $('scrollbar');
+const scrollThumb = scrollbar.querySelector('.scrollbar-thumb');
+const SCROLL_SPRING = { stiffness: 600, damping: 26 };
+const SCROLL_INSET = 4; // px kept clear at each end of the track
+const bar = { track: 0, thumb: 0, y: null, v: 0, target: 0, frame: 0, last: 0, drag: null };
+
+function layoutScrollbar() {
+  const room = listScroll.scrollHeight - listScroll.clientHeight;
+  scrollbar.hidden = room <= 1;
+  if (scrollbar.hidden) return;
+  bar.track = listScroll.clientHeight - SCROLL_INSET * 2;
+  bar.thumb = Math.max(28, Math.round((bar.track * listScroll.clientHeight) / listScroll.scrollHeight));
+  scrollbar.style.top = `${listScroll.offsetTop + SCROLL_INSET}px`;
+  scrollbar.style.height = `${bar.track}px`;
+  scrollThumb.style.height = `${bar.thumb}px`;
+  moveScrollThumb();
+}
+
+function moveScrollThumb() {
+  const room = listScroll.scrollHeight - listScroll.clientHeight;
+  bar.target = room > 0 ? (listScroll.scrollTop / room) * (bar.track - bar.thumb) : 0;
+  if (bar.y === null || reduceMotion.matches) {
+    bar.y = bar.target;
+    bar.v = 0;
+    drawScrollThumb();
+    return;
+  }
+  if (bar.frame) return;
+  bar.last = performance.now();
+  const step = (now) => {
+    const dt = Math.min(0.032, (now - bar.last) / 1000);
+    bar.last = now;
+    bar.v += (SCROLL_SPRING.stiffness * (bar.target - bar.y) - SCROLL_SPRING.damping * bar.v) * dt;
+    bar.y += bar.v * dt;
+    drawScrollThumb();
+    if (Math.abs(bar.target - bar.y) < 0.2 && Math.abs(bar.v) < 4) {
+      bar.y = bar.target;
+      bar.v = 0;
+      drawScrollThumb();
+      bar.frame = 0;
+      return;
+    }
+    bar.frame = requestAnimationFrame(step);
+  };
+  bar.frame = requestAnimationFrame(step);
+}
+
+function drawScrollThumb() {
+  const stretch = Math.min(0.12, Math.abs(bar.v) * 0.00025);
+  scrollThumb.style.transform = `translateY(${bar.y}px) scale(${1 - stretch * 0.5}, ${1 + stretch})`;
+}
+
+// Grab the thumb to drag; click the track to jump there
+scrollbar.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const room = listScroll.scrollHeight - listScroll.clientHeight;
+  const box = scrollbar.getBoundingClientRect();
+  const scale = box.height / bar.track || 1; // the card may be squished mid-jiggle
+  const at = (e.clientY - box.top) / scale;
+  if (at < bar.target || at > bar.target + bar.thumb) {
+    listScroll.scrollTop = ((at - bar.thumb / 2) / (bar.track - bar.thumb)) * room;
+  }
+  bar.drag = { y: e.clientY, scroll: listScroll.scrollTop, perPx: room / (bar.track - bar.thumb) / scale };
+  scrollbar.setPointerCapture(e.pointerId);
+  scrollbar.classList.add('dragging');
+});
+scrollbar.addEventListener('pointermove', (e) => {
+  if (bar.drag) listScroll.scrollTop = bar.drag.scroll + (e.clientY - bar.drag.y) * bar.drag.perPx;
+});
+const endScrollDrag = () => {
+  bar.drag = null;
+  scrollbar.classList.remove('dragging');
+};
+scrollbar.addEventListener('pointerup', endScrollDrag);
+scrollbar.addEventListener('pointercancel', endScrollDrag);
+
+listScroll.addEventListener('scroll', moveScrollThumb, { passive: true });
+new ResizeObserver(layoutScrollbar).observe(listScroll);
+new ResizeObserver(layoutScrollbar).observe(list);
+
 // ---------- Confetti (all tasks done) ----------
 
+// Played with the confetti (assets/sounds/shine.mp3)
+const cheer = new Audio('../assets/sounds/shine.mp3');
+cheer.preload = 'auto';
+const CHEER_VOLUME = 0.7;
+const CHEER_FADE = { start: 1800, end: 2600 }; // ms; the confetti is gone by the end
+let cheerFade = 0;
+function popperSound() {
+  cancelAnimationFrame(cheerFade);
+  cheer.volume = CHEER_VOLUME;
+  cheer.currentTime = 0;
+  cheer.play().catch((err) => console.error('Could not play the confetti sound', err));
+  const t0 = performance.now();
+  const fade = (now) => {
+    const left = 1 - (now - t0 - CHEER_FADE.start) / (CHEER_FADE.end - CHEER_FADE.start);
+    cheer.volume = CHEER_VOLUME * Math.min(1, Math.max(0, left));
+    if (left > 0) cheerFade = requestAnimationFrame(fade);
+    else cheer.pause();
+  };
+  cheerFade = requestAnimationFrame(fade);
+}
+
 function confetti() {
+  popperSound();
   if (reduceMotion.matches) return;
   document.querySelector('.confetti')?.remove();
   const canvas = document.createElement('canvas');

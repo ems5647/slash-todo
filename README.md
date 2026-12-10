@@ -52,6 +52,7 @@ Saved automatically to `todos.json`:
 
 ## Customize
 
+- Confetti sound: replace `assets/sounds/shine.mp3`.
 - Colors: theme blocks at the top of `src/styles.css`. Dark mode and custom colors are derived from them in `src/themes.js`.
 - On Mac, picking colors from outside the app needs Screen Recording permission.
 - Text size limits: `TEXT_MIN` / `TEXT_MAX` in `main.js`.

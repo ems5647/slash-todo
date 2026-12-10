@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:">
+        content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Slash Todo</title>
   <link rel="stylesheet" href="../node_modules/@fontsource/averia-serif-libre/700.css">
@@ -37,6 +37,7 @@
         <span>Add a task</span>
       </button>
     </div>
+    <div class="scrollbar" id="scrollbar" aria-hidden="true" hidden><span class="scrollbar-thumb"></span></div>
 
     <div class="progress" id="progress" role="progressbar" aria-label="Tasks done" aria-valuemin="0">
       <div class="progress-fill" id="progress-fill"></div>

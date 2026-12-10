@@ -1,5 +1,5 @@
-// Screen eyedropper: one transparent window per display, over everything.
-// Samples a screenshot taken when the picker opened. Over the picker panel, clicks pass through.
+// Screen eyedropper: one transparent window per display, over everything. When started it grabs
+// one frame of its own screen and samples that. Over the Colors panel, clicks pass through.
 const api = window.eyedrop;
 const canvas = document.getElementById('loupe');
 const ctx = canvas.getContext('2d');
@@ -24,9 +24,41 @@ addEventListener('resize', () => {
   if (last) move(last);
 });
 
-api.onShot((s) => {
-  shot = s;
-  if (last) move(last);
+// One still frame of this display (RGBA), grabbed while the window is still hidden
+let run = 0;
+api.onStart(async (sourceId) => {
+  const mine = ++run;
+  shot = null;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId } },
+    });
+    const video = document.createElement('video');
+    video.muted = true;
+    video.srcObject = stream;
+    await video.play();
+    await new Promise((resolve) => video.requestVideoFrameCallback(resolve));
+    const frame = new OffscreenCanvas(video.videoWidth, video.videoHeight);
+    const fctx = frame.getContext('2d', { willReadFrequently: true });
+    fctx.drawImage(video, 0, 0);
+    if (mine === run) shot = { bitmap: fctx.getImageData(0, 0, frame.width, frame.height).data, width: frame.width, height: frame.height };
+  } catch (err) {
+    console.error('Could not capture the screen for the eyedropper', err);
+  } finally {
+    stream?.getTracks().forEach((t) => t.stop());
+  }
+  if (mine === run) api.ready(Boolean(shot));
+});
+
+api.onStop(() => {
+  run++;
+  shot = null;
+  last = null;
+  lastHex = null;
+  passThrough = false;
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
 });
 api.onRects((r) => {
   rects = r;
@@ -38,7 +70,7 @@ function rgbAt(x, y) {
   const px = Math.min(shot.width - 1, Math.max(0, Math.floor((x * shot.width) / innerWidth)));
   const py = Math.min(shot.height - 1, Math.max(0, Math.floor((y * shot.height) / innerHeight)));
   const i = (py * shot.width + px) * 4;
-  return [shot.bitmap[i + 2], shot.bitmap[i + 1], shot.bitmap[i]]; // BGRA
+  return [shot.bitmap[i], shot.bitmap[i + 1], shot.bitmap[i + 2]];
 }
 const hexOf = (rgb) => `#${rgb.map((c) => c.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
 const inside = (p) => rects.some((r) => p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height);
@@ -66,7 +98,7 @@ function draw(p) {
       const sx = Math.min(shot.width - 1, Math.max(0, cx + gx - half));
       const sy = Math.min(shot.height - 1, Math.max(0, cy + gy - half));
       const i = (sy * shot.width + sx) * 4;
-      ctx.fillStyle = `rgb(${shot.bitmap[i + 2]} ${shot.bitmap[i + 1]} ${shot.bitmap[i]})`;
+      ctx.fillStyle = `rgb(${shot.bitmap[i]} ${shot.bitmap[i + 1]} ${shot.bitmap[i + 2]})`;
       ctx.fillRect(lx + gx * CELL, ly + gy * CELL, CELL + 0.5, CELL + 0.5);
     }
   }
