@@ -55,7 +55,9 @@
           ]
         }
       ],
-      "category": "public.app-category.productivity"
-    }
+      "category": "public.app-category.productivity",
+      "identity": null
+    },
+    "afterSign": "build/adhoc-sign.js"
   }
 }

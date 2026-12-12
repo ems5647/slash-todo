@@ -22,6 +22,8 @@ The app isn't signed:
 - Windows: on "Windows protected your PC", click **More info → Run anyway**.
 - Mac: right-click the app → **Open**, or **System Settings → Privacy & Security → Open Anyway**.
 
+On Mac, the eyedropper asks for Screen Recording permission (macOS may word it as bypassing the private window picker). It's optional: say no and everything else still works, including custom colors with the wheel, lightness bar and hex codes. Only picking a color from the screen won't work. To turn it on later, allow **Slash Todo** in **System Settings → Privacy & Security → Screen & System Audio Recording**, then quit and reopen the app. Each new build has to be allowed again.
+
 ## Use
 
 | Action | Result |
@@ -54,6 +56,5 @@ Saved automatically to `todos.json`:
 
 - Confetti sound: replace `assets/sounds/shine.mp3`.
 - Colors: theme blocks at the top of `src/styles.css`. Dark mode and custom colors are derived from them in `src/themes.js`.
-- On Mac, picking colors from outside the app needs Screen Recording permission.
 - Text size limits: `TEXT_MIN` / `TEXT_MAX` in `main.js`.
 - Jiggle: `JIGGLE_` values in `src/app.js`.
