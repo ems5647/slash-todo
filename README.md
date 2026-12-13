@@ -39,6 +39,7 @@ On Mac, the eyedropper asks for Screen Recording permission (macOS may word it a
 | Lower-right pin | Keep window on top |
 | `Ctrl/Cmd` + `=` / `-` / scroll | Text size |
 | `Ctrl/Cmd+0` | Reset text size and fit window to list |
+| `Ctrl/Cmd` + `Alt/Option` + `↑` / `↓` | Confetti sound louder / quieter (Off, 25%, 50%, 75%, 100%). On Mac, also in the **Sound** menu in the menu bar. |
 | `Ctrl/Cmd+W` | Close |
 
 Keyboard on a focused task: `Space` check, `F2` edit, `Delete` remove, `Alt+↑/↓` move.

@@ -23,4 +23,7 @@ contextBridge.exposeInMainWorld('todoStore', {
   onColorsOpen: (callback) => ipcRenderer.on('colors:open', (_e, open) => callback(open === true)),
   onColorsTheme: (callback) => ipcRenderer.on('colors:theme', (_e, theme) => callback(theme)),
   onColorsRole: (callback) => ipcRenderer.on('colors:role', (_e, edit) => callback(edit)),
+  onSoundStep: (callback) => ipcRenderer.on('sound:step', (_e, direction) => callback(direction)),
+  onSoundSet: (callback) => ipcRenderer.on('sound:set', (_e, level) => callback(level)),
+  soundVolume: (volume) => ipcRenderer.send('sound:volume', volume),
 });

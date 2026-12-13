@@ -64,7 +64,8 @@ function sanitize(data) {
       ? Object.fromEntries(KEYS.map((k) => [k, data.custom[k]]))
       : undefined;
   const dark = typeof data.dark === 'boolean' ? data.dark : null;
-  return { theme, custom, dark, tasks, float: data.float === true };
+  const volume = Number.isFinite(data.volume) ? clamp(data.volume, 0, 1) : undefined;
+  return { theme, custom, dark, tasks, float: data.float === true, volume };
 }
 
 function writeData(data) {
@@ -270,7 +271,14 @@ function createWindow() {
   w.on('close', () => remember(w));
 
   w.webContents.on('before-input-event', (e, input) => {
-    if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return;
+    if (input.type !== 'keyDown' || !(input.control || input.meta)) return;
+    // Cmd/Ctrl + Option/Alt + Up/Down: confetti volume (also listed in the Mac Sound menu)
+    if (input.alt && !input.shift && (input.key === 'ArrowUp' || input.key === 'ArrowDown')) {
+      e.preventDefault();
+      w.webContents.send('sound:step', input.key === 'ArrowUp' ? 1 : -1);
+      return;
+    }
+    if (input.alt) return;
     if (!isMac && input.key.toLowerCase() === 'w') {
       e.preventDefault();
       w.close();
@@ -731,19 +739,46 @@ ipcMain.on('eyedrop:pick', (e, hex) => {
 ipcMain.on('eyedrop:cancel', (e) => fromOverlay(e) && stopEyedrop());
 
 // ---------- Menu (Mac only; Edit menu enables copy/paste) ----------
+// Confetti volume levels; the page keeps the setting and reports it back here for the Sound menu
+const VOLUME_LEVELS = [0, 0.25, 0.5, 0.75, 1];
+let volume = null;
+const toPage = (channel, value) => win && !win.isDestroyed() && win.webContents.send(channel, value);
+
 function setUpMenu() {
   if (!isMac) {
     Menu.setApplicationMenu(null);
     return;
   }
+  // The volume shortcuts are handled in before-input-event on every platform, so here they're only shown
+  const soundMenu = {
+    label: 'Sound',
+    submenu: [
+      { label: 'Louder', accelerator: 'CmdOrCtrl+Alt+Up', registerAccelerator: false, click: () => toPage('sound:step', 1) },
+      { label: 'Quieter', accelerator: 'CmdOrCtrl+Alt+Down', registerAccelerator: false, click: () => toPage('sound:step', -1) },
+      { type: 'separator' },
+      ...VOLUME_LEVELS.map((level) => ({
+        label: level ? `${Math.round(level * 100)}%` : 'Off',
+        type: 'checkbox',
+        checked: volume !== null && Math.abs(volume - level) < 0.01,
+        click: () => toPage('sound:set', level),
+      })),
+    ],
+  };
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       { role: 'appMenu', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] },
       { role: 'editMenu' },
+      soundMenu,
       { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'togglefullscreen' }, { type: 'separator' }, { role: 'close' }] },
     ]),
   );
 }
+
+ipcMain.on('sound:volume', (_e, v) => {
+  if (!Number.isFinite(v)) return;
+  volume = clamp(v, 0, 1);
+  setUpMenu();
+});
 
 app.whenReady().then(() => {
   setUpMenu();

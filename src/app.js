@@ -46,6 +46,9 @@ const store = window.todoStore ?? {
   onMaximized() {},
   textSize() {},
   setFloat() {},
+  onSoundStep() {},
+  onSoundSet() {},
+  soundVolume() {},
 };
 
 // Preset themes live in styles.css; "custom" is built from five key colors (src/themes.js)
@@ -81,7 +84,12 @@ const SAMPLE = {
   ],
 };
 
-let state = { theme: 'blush', custom: null, dark: null, tasks: [], float: false };
+// Confetti sound volume: Off, 25%, 50%, 75%, 100% (Cmd/Ctrl + Option/Alt + Up/Down)
+const VOLUME_LEVELS = [0, 0.25, 0.5, 0.75, 1];
+const DEFAULT_VOLUME = 0.75;
+const cleanVolume = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : DEFAULT_VOLUME);
+
+let state = { theme: 'blush', custom: null, dark: null, tasks: [], float: false, volume: DEFAULT_VOLUME };
 
 function persist() {
   store.save(state).catch((err) => console.error('Could not save tasks', err));
@@ -801,23 +809,47 @@ new ResizeObserver(layoutScrollbar).observe(list);
 // Played with the confetti (assets/sounds/shine.mp3)
 const cheer = new Audio('../assets/sounds/shine.mp3');
 cheer.preload = 'auto';
-const CHEER_VOLUME = 0.7;
 const CHEER_FADE = { start: 1800, end: 2600 }; // ms; the confetti is gone by the end
+const PREVIEW_FADE = { start: 350, end: 700 }; // a short taste when the volume changes
 let cheerFade = 0;
-function popperSound() {
+function popperSound(fadeTimes = CHEER_FADE) {
   cancelAnimationFrame(cheerFade);
-  cheer.volume = CHEER_VOLUME;
+  const volume = state.volume;
+  if (!volume) {
+    cheer.pause();
+    return;
+  }
+  cheer.volume = volume;
   cheer.currentTime = 0;
   cheer.play().catch((err) => console.error('Could not play the confetti sound', err));
   const t0 = performance.now();
   const fade = (now) => {
-    const left = 1 - (now - t0 - CHEER_FADE.start) / (CHEER_FADE.end - CHEER_FADE.start);
-    cheer.volume = CHEER_VOLUME * Math.min(1, Math.max(0, left));
+    const left = 1 - (now - t0 - fadeTimes.start) / (fadeTimes.end - fadeTimes.start);
+    cheer.volume = volume * Math.min(1, Math.max(0, left));
     if (left > 0) cheerFade = requestAnimationFrame(fade);
     else cheer.pause();
   };
   cheerFade = requestAnimationFrame(fade);
 }
+
+// Set from the Mac Sound menu or the shortcuts; plays a short preview at the new level
+function setVolume(level) {
+  const next = cleanVolume(level);
+  if (next === state.volume) return;
+  state.volume = next;
+  persist();
+  store.soundVolume(next);
+  popperSound(PREVIEW_FADE);
+}
+function stepVolume(direction) {
+  // Snap to the nearest level first, so a hand-edited value still steps cleanly
+  const nearest = VOLUME_LEVELS.reduce((best, v, i) =>
+    Math.abs(v - state.volume) < Math.abs(VOLUME_LEVELS[best] - state.volume) ? i : best, 0);
+  const index = Math.min(VOLUME_LEVELS.length - 1, Math.max(0, nearest + (direction > 0 ? 1 : -1)));
+  setVolume(VOLUME_LEVELS[index]);
+}
+store.onSoundStep((direction) => (direction === 1 || direction === -1) && stepVolume(direction));
+store.onSoundSet((level) => VOLUME_LEVELS.includes(level) && setVolume(level));
 
 // Little themed shapes mixed into the confetti for the preset themes.
 // Each draws centered on 0,0 with radius r in the current fill color.
@@ -1049,8 +1081,10 @@ store.onColorsRole(({ key, hex, final }) => {
         dark: typeof saved.dark === 'boolean' ? saved.dark : null,
         tasks: saved.tasks,
         float: saved.float === true,
+        volume: cleanVolume(saved.volume),
       }
-    : { ...structuredClone(SAMPLE), custom: null, dark: null, float: false };
+    : { ...structuredClone(SAMPLE), custom: null, dark: null, float: false, volume: DEFAULT_VOLUME };
+  store.soundVolume(state.volume);
   if (!isValid) persist();
   applyTheme();
   applyFloat();
