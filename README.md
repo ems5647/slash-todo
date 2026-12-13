@@ -15,8 +15,8 @@ npm start
 
 | System | Command | Output in `dist/` |
 |---|---|---|
-| Windows | `npm run dist:win` | `Slash Todo Setup 1.0.0.exe` (installer), `Slash Todo 1.0.0.exe` (portable) |
-| Mac (must build on a Mac) | `npm run dist:mac` | `Slash Todo-1.0.0-universal.dmg` |
+| Windows | `npm run dist:win` | `Slash Todo Setup 1.0.1.exe` (installer), `Slash Todo 1.0.1.exe` (portable) |
+| Mac (must build on a Mac) | `npm run dist:mac` | `Slash Todo-1.0.1-universal.dmg` |
 
 The app isn't signed:
 - Windows: on "Windows protected your PC", click **More info → Run anyway**.
