@@ -198,15 +198,21 @@ function fitWindow() {
 
 // When the window is made flat, everything shrinks to fit instead of the footer falling out.
 // Reports the card's height without its task list, split into the part that scales with the page
-// and the part kept legible (footer plus a sliver of list), in unzoomed CSS px.
-const LIST_MIN = 36; // px
+// and the part kept legible (footer plus one whole task), in unzoomed CSS px.
+const LIST_PAD = 10; // px, the list's top and bottom padding
+const ROW_FALLBACK = 46; // px
+function listMin() {
+  const row = listScroll.querySelector('.task, .add-row');
+  const height = row ? row.getBoundingClientRect().height / legible : 0;
+  return (height > 0 ? height : ROW_FALLBACK) + LIST_PAD;
+}
 let needSent = '';
 function reportMinHeight() {
   const body = getComputedStyle(document.body);
   const footer = document.querySelector('.footer').getBoundingClientRect().height;
   const fixed =
     parseFloat(body.paddingTop) + card.offsetHeight - listScroll.offsetHeight + parseFloat(body.paddingBottom);
-  const need = { scaled: Math.round(fixed - footer), legible: Math.round(footer / legible + LIST_MIN) };
+  const need = { scaled: Math.round(fixed - footer), legible: Math.round(footer / legible + listMin()) };
   const key = `${need.scaled}/${need.legible}`;
   if (key === needSent) return;
   needSent = key;
@@ -748,16 +754,8 @@ const SCROLL_SPRING = { stiffness: 600, damping: 26 };
 const SCROLL_INSET = 4; // px kept clear at each end of the track
 const bar = { track: 0, thumb: 0, y: null, v: 0, target: 0, frame: 0, last: 0, drag: null };
 
-// Tasks cut off at the top or bottom of the list fade out instead of ending in a hard edge
-function fadeListEdges() {
-  const room = listScroll.scrollHeight - listScroll.clientHeight;
-  listScroll.toggleAttribute('data-fade-top', room > 1 && listScroll.scrollTop > 1);
-  listScroll.toggleAttribute('data-fade-bottom', room > 1 && listScroll.scrollTop < room - 1);
-}
-
 function layoutScrollbar() {
   const room = listScroll.scrollHeight - listScroll.clientHeight;
-  fadeListEdges();
   scrollbar.hidden = room <= 1;
   if (scrollbar.hidden) return;
   bar.track = listScroll.clientHeight - SCROLL_INSET * 2;
@@ -827,14 +825,7 @@ const endScrollDrag = () => {
 scrollbar.addEventListener('pointerup', endScrollDrag);
 scrollbar.addEventListener('pointercancel', endScrollDrag);
 
-listScroll.addEventListener(
-  'scroll',
-  () => {
-    moveScrollThumb();
-    fadeListEdges();
-  },
-  { passive: true }
-);
+listScroll.addEventListener('scroll', moveScrollThumb, { passive: true });
 new ResizeObserver(layoutScrollbar).observe(listScroll);
 new ResizeObserver(layoutScrollbar).observe(list);
 

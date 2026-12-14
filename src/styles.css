@@ -479,8 +479,6 @@ html[data-sized] .list-scroll {
 /* ---------- Task list ---------- */
 
 .list-scroll {
-  --fade-top: 0px;
-  --fade-bottom: 0px;
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -488,21 +486,8 @@ html[data-sized] .list-scroll {
   overflow-y: auto;
   margin: -5px -8px -5px -6px;
   padding: 5px 8px 5px 6px;
-  mask-image: linear-gradient(
-    to bottom,
-    transparent,
-    #000 var(--fade-top),
-    #000 calc(100% - var(--fade-bottom)),
-    transparent
-  );
-}
-
-.list-scroll[data-fade-top] {
-  --fade-top: min(22px, 25%);
-}
-
-.list-scroll[data-fade-bottom] {
-  --fade-bottom: min(22px, 25%);
+  /* A task cut off at the edge still ends in round corners */
+  border-radius: 15px;
 }
 
 /* The list's own scrollbar is hidden; .scrollbar draws a wider, springy one (src/app.js) */

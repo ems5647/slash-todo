@@ -1,7 +1,7 @@
 {
   "name": "slash-todo",
   "productName": "Slash Todo",
-  "version": "1.0.4",
+  "version": "1.0.0",
   "description": "A tiny to-do list with Blush and Winter themes",
   "main": "main.js",
   "private": true,

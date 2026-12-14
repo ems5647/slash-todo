@@ -401,7 +401,10 @@ ipcMain.on('window:card-need', (e, need) => {
   if (!w || w.isDestroyed() || !Number.isFinite(need?.scaled) || !Number.isFinite(need?.legible)) return;
   cardNeed = { scaled: Math.max(0, need.scaled), legible: Math.max(0, need.legible) };
   const min = Math.ceil(MIN_ZOOM * cardNeed.scaled + LEGIBLE_SCALE * cardNeed.legible);
-  w.setMinimumSize(Math.round(WIDTH * MIN_ZOOM), Math.max(Math.round(MIN_HEIGHT * MIN_ZOOM), min));
+  const minHeight = Math.max(Math.round(MIN_HEIGHT * MIN_ZOOM), min);
+  w.setMinimumSize(Math.round(WIDTH * MIN_ZOOM), minHeight);
+  const [width, height] = w.getContentSize();
+  if (height < minHeight && !w.isMaximized() && !w.isFullScreen()) w.setContentSize(width, minHeight);
   scaleToWindow(w);
 });
 
