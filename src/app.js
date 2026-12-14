@@ -196,6 +196,20 @@ function fitWindow() {
   store.fitHeight(height);
 }
 
+// The window can't get shorter than the title, progress bar and footer (plus a sliver of list),
+// so the footer icons never get pushed out of the card
+const LIST_MIN = 36; // px
+let minHeightSent = 0;
+function reportMinHeight() {
+  const body = getComputedStyle(document.body);
+  const fixed = card.offsetHeight - listScroll.offsetHeight;
+  const need = Math.ceil((parseFloat(body.paddingTop) + fixed + LIST_MIN + parseFloat(body.paddingBottom)) * pageZoom);
+  if (need === minHeightSent) return;
+  minHeightSent = need;
+  store.minHeight(need);
+}
+new ResizeObserver(() => requestAnimationFrame(reportMinHeight)).observe(card);
+
 // ---------- Row animation (FLIP) ----------
 
 function rowPositions() {
@@ -575,6 +589,7 @@ store.onZoom((zoom) => {
   legible = Math.max(1, LEGIBLE_SCALE / zoom);
   document.documentElement.style.setProperty('--legible', String(legible));
   fitWindow();
+  requestAnimationFrame(reportMinHeight);
 });
 
 // ---------- Jiggle ----------

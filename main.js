@@ -392,6 +392,16 @@ ipcMain.on('window:float', (e, on) => {
   if (w) w.setAlwaysOnTop(on === true, 'floating');
 });
 
+ipcMain.on('window:min-height', (e, height) => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (!w || w.isDestroyed() || !Number.isFinite(height)) return;
+  const area = screen.getDisplayMatching(w.getBounds()).workArea;
+  const min = Math.min(Math.max(Math.round(MIN_HEIGHT * MIN_ZOOM), Math.ceil(height)), area.height);
+  w.setMinimumSize(Math.round(WIDTH * MIN_ZOOM), min);
+  const [width, current] = w.getContentSize();
+  if (current < min && !w.isMaximized() && !w.isFullScreen()) w.setContentSize(width, min);
+});
+
 ipcMain.on('window:fit', (e, height) => {
   const w = BrowserWindow.fromWebContents(e.sender);
   if (!w || !Number.isFinite(height) || windowState.sized) return;
