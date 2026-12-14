@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('todoStore', {
   saveNow: (data) => ipcRenderer.sendSync('store:save-now', data),
   setFloat: (on) => ipcRenderer.send('window:float', on),
   fitHeight: (height) => ipcRenderer.send('window:fit', height),
-  minHeight: (height) => ipcRenderer.send('window:min-height', height),
+  cardNeed: (need) => ipcRenderer.send('window:card-need', need),
   setAppearance: (images) => ipcRenderer.send('window:appearance', images),
   onSized: (callback) => ipcRenderer.on('window:sized', (_e, sized) => callback(sized === true)),
   onRefit: (callback) => ipcRenderer.on('window:refit', () => callback()),

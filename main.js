@@ -310,7 +310,8 @@ function setSized(w, sized) {
 function windowScale(w) {
   if (!windowState.sized) return 1;
   const [width, height] = w.getContentSize();
-  return width < WIDTH ? width / WIDTH : Math.max(1, Math.min(width / WIDTH, height / 640));
+  const zoom = width < WIDTH ? width / WIDTH : Math.max(1, Math.min(width / WIDTH, height / 640));
+  return Math.min(zoom, heightZoom(height));
 }
 
 function scaleToWindow(w, always = false) {
@@ -392,15 +393,26 @@ ipcMain.on('window:float', (e, on) => {
   if (w) w.setAlwaysOnTop(on === true, 'floating');
 });
 
-ipcMain.on('window:min-height', (e, height) => {
+// Height the card needs without its task list (see reportMinHeight in app.js)
+const LEGIBLE_SCALE = 0.85;
+let cardNeed = null;
+ipcMain.on('window:card-need', (e, need) => {
   const w = BrowserWindow.fromWebContents(e.sender);
-  if (!w || w.isDestroyed() || !Number.isFinite(height)) return;
-  const area = screen.getDisplayMatching(w.getBounds()).workArea;
-  const min = Math.min(Math.max(Math.round(MIN_HEIGHT * MIN_ZOOM), Math.ceil(height)), area.height);
-  w.setMinimumSize(Math.round(WIDTH * MIN_ZOOM), min);
-  const [width, current] = w.getContentSize();
-  if (current < min && !w.isMaximized() && !w.isFullScreen()) w.setContentSize(width, min);
+  if (!w || w.isDestroyed() || !Number.isFinite(need?.scaled) || !Number.isFinite(need?.legible)) return;
+  cardNeed = { scaled: Math.max(0, need.scaled), legible: Math.max(0, need.legible) };
+  const min = Math.ceil(MIN_ZOOM * cardNeed.scaled + LEGIBLE_SCALE * cardNeed.legible);
+  w.setMinimumSize(Math.round(WIDTH * MIN_ZOOM), Math.max(Math.round(MIN_HEIGHT * MIN_ZOOM), min));
+  scaleToWindow(w);
 });
+
+// Largest zoom at which the card fits the height; the legible part stops shrinking at LEGIBLE_SCALE
+function heightZoom(height) {
+  if (!cardNeed) return Infinity;
+  const { scaled, legible } = cardNeed;
+  const zoom = height / (scaled + legible);
+  if (zoom >= LEGIBLE_SCALE || !scaled) return zoom;
+  return Math.max(MIN_ZOOM, (height - LEGIBLE_SCALE * legible) / scaled);
+}
 
 ipcMain.on('window:fit', (e, height) => {
   const w = BrowserWindow.fromWebContents(e.sender);

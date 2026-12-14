@@ -196,17 +196,21 @@ function fitWindow() {
   store.fitHeight(height);
 }
 
-// The window can't get shorter than the title, progress bar and footer (plus a sliver of list),
-// so the footer icons never get pushed out of the card
+// When the window is made flat, everything shrinks to fit instead of the footer falling out.
+// Reports the card's height without its task list, split into the part that scales with the page
+// and the part kept legible (footer plus a sliver of list), in unzoomed CSS px.
 const LIST_MIN = 36; // px
-let minHeightSent = 0;
+let needSent = '';
 function reportMinHeight() {
   const body = getComputedStyle(document.body);
-  const fixed = card.offsetHeight - listScroll.offsetHeight;
-  const need = Math.ceil((parseFloat(body.paddingTop) + fixed + LIST_MIN + parseFloat(body.paddingBottom)) * pageZoom);
-  if (need === minHeightSent) return;
-  minHeightSent = need;
-  store.minHeight(need);
+  const footer = document.querySelector('.footer').getBoundingClientRect().height;
+  const fixed =
+    parseFloat(body.paddingTop) + card.offsetHeight - listScroll.offsetHeight + parseFloat(body.paddingBottom);
+  const need = { scaled: Math.round(fixed - footer), legible: Math.round(footer / legible + LIST_MIN) };
+  const key = `${need.scaled}/${need.legible}`;
+  if (key === needSent) return;
+  needSent = key;
+  store.cardNeed(need);
 }
 new ResizeObserver(() => requestAnimationFrame(reportMinHeight)).observe(card);
 
