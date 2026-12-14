@@ -230,7 +230,7 @@ function rowPositions() {
   return positions;
 }
 
-function slideFrom(before) {
+function slideFrom(before, easing = 'cubic-bezier(0.2, 0.7, 0.3, 1)') {
   if (reduceMotion.matches) return;
   const moved = [];
   for (const li of list.children) {
@@ -245,18 +245,129 @@ function slideFrom(before) {
   if (!moved.length) return;
   list.getBoundingClientRect();
   for (const li of moved) {
-    li.style.transition = 'transform 0.26s cubic-bezier(0.2, 0.7, 0.3, 1), background-color 0.15s ease';
+    li.style.transition = `transform 0.32s ${easing}, background-color 0.15s ease`;
     li.style.transform = '';
     li.addEventListener('transitionend', () => (li.style.transition = ''), { once: true });
   }
 }
 
-function update(change) {
+function update(change, easing) {
   const before = rowPositions();
   change();
   persist();
   render();
-  slideFrom(before);
+  slideFrom(before, easing);
+}
+
+// ---------- Jelly rows ----------
+// Added tasks plop in and wobble like jelly; deleted ones squish flat and blob away.
+// A springy height g drives the shape: g < 1 is squashed, g > 1 stretched. Width chases the
+// opposite of the height on a softer spring of its own, so it lags behind and the row sloshes
+// like a blob instead of scaling in step.
+const JELLY_IN = { stiffness: 85, damping: 15 };
+const JELLY_OUT = { stiffness: 55, damping: 13 };
+const JELLY_WIDTH = { stiffness: 60, damping: 13 };
+const JELLY_WIDE = 0.3; // how much wider a row gets per unit it squashes
+const JELLY_SETTLE = 'cubic-bezier(0.22, 1, 0.36, 1)'; // rows ease softly into a gap
+
+function drawJelly(li, height, width, fade = 1) {
+  li.style.transform = `scale(${Math.max(0, width).toFixed(4)}, ${Math.max(0, height).toFixed(4)})`;
+  li.style.opacity = fade >= 1 ? '' : fade.toFixed(3);
+}
+
+const jellyWidthFor = (g) => 1 + (1 - g) * JELLY_WIDE;
+
+function jelly(li, { from, to, velocity = 0, spring, fade, done }) {
+  let g = from;
+  let v = velocity;
+  let w = jellyWidthFor(from);
+  let wv = 0;
+  let last = performance.now();
+  let stopped = false;
+  const start = last;
+  li.style.transition = 'none';
+  li.style.willChange = 'transform';
+  const step = (now) => {
+    if (stopped) return;
+    if (!li.isConnected) return done?.();
+    const dt = Math.min(0.032, (now - last) / 1000);
+    last = now;
+    v += (spring.stiffness * (to - g) - spring.damping * v) * dt;
+    g += v * dt;
+    wv += (JELLY_WIDTH.stiffness * (jellyWidthFor(g) - w) - JELLY_WIDTH.damping * wv) * dt;
+    w += wv * dt;
+    drawJelly(li, g, w, fade ? fade(now - start, g) : 1);
+    const still = Math.abs(v) < 0.02 && Math.abs(wv) < 0.02;
+    if (still && Math.abs(to - g) < 0.002 && Math.abs(jellyWidthFor(to) - w) < 0.002) {
+      li.style.transform = '';
+      li.style.opacity = '';
+      li.style.transition = '';
+      li.style.willChange = '';
+      return done?.();
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  return () => (stopped = true);
+}
+
+function jellyIn(id) {
+  if (reduceMotion.matches) return;
+  const li = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
+  if (!li) return;
+  li.style.transformOrigin = '50% 100%';
+  drawJelly(li, 0.55, jellyWidthFor(0.55));
+  jelly(li, {
+    from: 0.55,
+    to: 1,
+    velocity: 0,
+    spring: JELLY_IN,
+    done: () => (li.style.transformOrigin = ''),
+  });
+}
+
+// Melts the row away: its height and the gap under it shrink on a soft spring while it spreads
+// sideways and fades, so the tasks below ooze up with it instead of jumping once it's gone
+const JELLY_OUT_MAX_MS = 900;
+function jellyOut(li, done) {
+  if (reduceMotion.matches || !li) return done();
+  li.classList.add('leaving');
+  const height = parseFloat(getComputedStyle(li).height);
+  const gap = parseFloat(getComputedStyle(list).rowGap) || 0;
+  const last = li === list.lastElementChild;
+  let g = 1;
+  let v = 0;
+  let w = 1;
+  let wv = 0;
+  let prev = performance.now();
+  const start = prev;
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    li.style.opacity = '0';
+    done();
+  };
+  li.style.transition = 'none';
+  li.style.willChange = 'transform, height';
+  li.style.minHeight = '0';
+  li.style.overflow = 'hidden';
+  const step = (now) => {
+    if (finished || !li.isConnected) return;
+    const dt = Math.min(0.032, (now - prev) / 1000);
+    prev = now;
+    v += (JELLY_OUT.stiffness * (0 - g) - JELLY_OUT.damping * v) * dt;
+    g = Math.max(0, g + v * dt);
+    wv += (JELLY_WIDTH.stiffness * (jellyWidthFor(g) - w) - JELLY_WIDTH.damping * wv) * dt;
+    w += wv * dt;
+    li.style.height = `${(height * g).toFixed(2)}px`;
+    li.style[last ? 'marginTop' : 'marginBottom'] = `${(-gap * (1 - g)).toFixed(2)}px`;
+    li.style.transform = `scaleX(${w.toFixed(4)})`;
+    li.style.opacity = Math.min(1, g * 1.3).toFixed(3);
+    if (g < 0.01 || now - start > JELLY_OUT_MAX_MS) return finish();
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 
 // ---------- Actions ----------
@@ -289,11 +400,20 @@ function move(from, to) {
 }
 
 function remove(id) {
-  const index = indexOf(id);
-  if (index < 0) return;
-  update(() => state.tasks.splice(index, 1));
-  const next = list.children[index] ?? list.children[index - 1];
-  (next?.querySelector('.box') ?? addRow).focus();
+  if (indexOf(id) < 0) return;
+  const li = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
+  if (li?.classList.contains('leaving')) return;
+  const hadFocus = li?.contains(document.activeElement);
+  if (hadFocus) addRow.focus({ preventScroll: true });
+  jellyOut(li, () => {
+    const index = indexOf(id);
+    if (index < 0) return;
+    update(() => state.tasks.splice(index, 1), JELLY_SETTLE);
+    if (hadFocus) {
+      const next = list.children[index] ?? list.children[index - 1];
+      (next?.querySelector('.box') ?? addRow).focus();
+    }
+  });
 }
 
 function rename(id, text) {
@@ -368,12 +488,14 @@ function openDraft() {
     onDone: (text) => {
       const clean = text?.trim();
       const keepGoing = clean && document.activeElement?.classList.contains('edit');
-      if (clean) {
-        state.tasks.push({ id: newId(), text: clean, done: false });
+      const task = clean ? { id: newId(), text: clean, done: false } : null;
+      if (task) {
+        state.tasks.push(task);
         persist();
       }
       addRow.hidden = false;
       render();
+      if (task) jellyIn(task.id);
       if (keepGoing) openDraft();
       else if (text === null) addRow.focus();
     },

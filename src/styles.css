@@ -538,6 +538,10 @@ html[data-sized] .list-scroll {
   list-style: none;
 }
 
+.task.leaving {
+  pointer-events: none;
+}
+
 .task {
   position: relative;
   display: flex;
