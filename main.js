@@ -104,6 +104,21 @@ function applyIcon(w, file) {
   else w.setIcon(icon);
 }
 
+// The installer's shortcuts carry the app's ID and a fixed icon, and the Windows taskbar shows that
+// icon for any window with the same ID. With an ID of its own, the window shows the themed icon.
+// The relaunch details let it still be pinned from the taskbar. No icon path here: the taskbar
+// would keep showing that file's first version instead of following the window's icon.
+function separateFromShortcut(w) {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  // The portable exe runs from a temporary folder, so point at the file the user opened
+  const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  w.setAppDetails({
+    appId: 'com.slashtodo.app.window',
+    relaunchCommand: `"${exe}"`,
+    relaunchDisplayName: 'Slash Todo',
+  });
+}
+
 // ---------- Window state ----------
 // Fits the list until the user resizes; Ctrl/Cmd+0 goes back to fitting.
 
@@ -185,6 +200,7 @@ function createWindow() {
 
   if (saved?.float) win.setAlwaysOnTop(true, 'floating');
 
+  separateFromShortcut(win);
   applyIcon(win, startIcon());
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
 
