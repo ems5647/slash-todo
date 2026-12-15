@@ -1,4 +1,5 @@
-const { app, BrowserWindow, Menu, desktopCapturer, ipcMain, nativeImage, screen } = require('electron');
+const { app, BrowserWindow, Menu, desktopCapturer, ipcMain, nativeImage, screen, shell } = require('electron');
+const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const ico = require('./ico');
@@ -104,19 +105,72 @@ function applyIcon(w, file) {
   else w.setIcon(icon);
 }
 
-// The installer's shortcuts carry the app's ID and a fixed icon, and the Windows taskbar shows that
-// icon for any window with the same ID. With an ID of its own, the window shows the themed icon.
-// The relaunch details let it still be pinned from the taskbar. No icon path here: the taskbar
-// would keep showing that file's first version instead of following the window's icon.
-function separateFromShortcut(w) {
-  if (process.platform !== 'win32' || !app.isPackaged) return;
-  // The portable exe runs from a temporary folder, so point at the file the user opened
-  const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
-  w.setAppDetails({
-    appId: 'com.slashtodo.app.window',
-    relaunchCommand: `"${exe}"`,
-    relaunchDisplayName: 'Slash Todo',
-  });
+// For the installed Windows app, the taskbar ignores the window's icon and shows the one on the
+// app's shortcut. So the shortcuts (Start menu, desktop, pinned) get the themed icon too.
+// (Giving the window its own app ID instead doesn't last: right-clicking its taskbar button makes
+// Windows save a hidden shortcut with the exe's icon, which then always wins.)
+const SHORTCUT_DELAY = 700; // ms; waits out color dragging
+const TASKBAR_DELAY = 3500; // ms; Windows takes up to ~3s to notice a changed shortcut
+let shortcutTimer;
+let taskbarTimer;
+
+function ownShortcuts() {
+  const pinned = path.join(app.getPath('appData'), 'Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar');
+  const folders = [path.join(app.getPath('appData'), 'Microsoft/Windows/Start Menu/Programs'), app.getPath('desktop'), pinned];
+  const found = [];
+  for (const folder of folders) {
+    let names = [];
+    try {
+      names = fs.readdirSync(folder).filter((name) => /^slash todo.*\.lnk$/i.test(name));
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      const file = path.join(folder, name);
+      try {
+        const link = shell.readShortcutLink(file);
+        if (link.target.toLowerCase() === process.execPath.toLowerCase()) found.push({ file, link });
+      } catch {
+        // Not a readable shortcut
+      }
+    }
+  }
+  return found;
+}
+
+function themeShortcuts(w, data) {
+  // The portable exe has no shortcuts of its own
+  if (process.platform !== 'win32' || !app.isPackaged || process.env.PORTABLE_EXECUTABLE_FILE) return;
+  clearTimeout(shortcutTimer);
+  shortcutTimer = setTimeout(() => {
+    try {
+      // Windows caches icons by path, so every look gets a file name of its own
+      const folder = app.getPath('userData');
+      const name = `shortcut-${crypto.createHash('sha1').update(data).digest('hex').slice(0, 12)}.ico`;
+      const icon = path.join(folder, name);
+      if (!fs.existsSync(icon)) fs.writeFileSync(icon, data);
+
+      let changed = false;
+      for (const { file, link } of ownShortcuts()) {
+        if (link.icon === icon) continue;
+        if (shell.writeShortcutLink(file, 'update', { ...link, icon, iconIndex: 0 })) changed = true;
+      }
+      if (!changed) return;
+      for (const old of fs.readdirSync(folder)) {
+        if (/^shortcut-[0-9a-f]{12}\.ico$/.test(old) && old !== name) fs.rmSync(path.join(folder, old), { force: true });
+      }
+      // The taskbar only rereads the shortcut when the button is added, so take it out and put it back
+      clearTimeout(taskbarTimer);
+      taskbarTimer = setTimeout(() => {
+        if (w.isDestroyed() || !w.isVisible()) return;
+        w.flashFrame(false);
+        w.setSkipTaskbar(true);
+        setTimeout(() => !w.isDestroyed() && w.setSkipTaskbar(false), 60);
+      }, TASKBAR_DELAY);
+    } catch (err) {
+      console.error('Could not update the shortcut icons', err);
+    }
+  }, SHORTCUT_DELAY);
 }
 
 // ---------- Window state ----------
@@ -200,7 +254,6 @@ function createWindow() {
 
   if (saved?.float) win.setAlwaysOnTop(true, 'floating');
 
-  separateFromShortcut(win);
   applyIcon(win, startIcon());
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
 
@@ -472,6 +525,7 @@ ipcMain.on('window:appearance', (e, images) => {
     fs.mkdirSync(path.dirname(savedIcon()), { recursive: true });
     fs.writeFileSync(savedIcon(), data);
     applyIcon(w, savedIcon());
+    themeShortcuts(w, data);
   } catch (err) {
     console.error('Could not update the icon', err);
   }
